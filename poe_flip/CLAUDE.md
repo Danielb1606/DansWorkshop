@@ -32,6 +32,16 @@ Reading = screenshots of the game window + text recognition (RapidOCR, onnxrunti
 
 ## Decisions (from Dan)
 - Small overlay layout; scanner as a pop-out. Reads automatically every few seconds (not a hotkey).
+- 1.3.0: Dan wants it "very automatic, as much as possible":
+  * Steps 1-2 confirm THEMSELVES from Faustus: the open pair is picked up (sell + "I want chaos/I have X" = selling X)
+    and an amount typed into Faustus becomes the amount. "change" blocks that pair/amount until Faustus shows a
+    different one (block_pair/block_qty), so going back doesn't bounce forward. A new pair in Faustus restarts.
+  * Sell/buy need ONE side (sellers for selling, buyers for buying) -> 3 steps; the ⇄ side is optional and just
+    adds the "vs instantly" comparison. Flip still needs both (4 steps). Step 3 says "click ⇄" if the other
+    side is already read.
+  * Finest whole-number price automatically: sell_advice/buy_advice try holding back up to 3% (KEEP_BACK) of the
+    amount when a slightly smaller lot prices closer to the cheapest seller (e.g. 494 of 500 alterations for 74c).
+    The answer says how many were left out and why. It can't press ⇄ for her - reading only, always.
 - 1.2.0: Dan found 1.1 too complicated - the app now WALKS YOU THROUGH it (FlipApp.step()):
   1 what are you selling (follows Faustus) -> 2 how many -> 3 show me the main side in Faustus (auto-advances
   when read) -> 4 click ⇄ for the other side (auto-advances; skippable except Flip) -> 5 your order, in the same
@@ -57,6 +67,7 @@ checks the built exe can read a screenshot, then publishes `PoEFlip.exe` as rele
 (make_latest false - the Workshop's self-update uses /releases/latest). Run `python poe_flip/tests/test_flip.py --ocr` first.
 
 ## History
+- 1.3.0 - picks up the pair and amount from Faustus by itself; answer after one side; finest price automatically.
 - 1.2.0 - guided walkthrough (steps or checklist), plain wording, no settings on screen.
 - 1.1.0 - Sell / Buy / Flip modes: choose the currency you're selling and get the recommended order and ratio;
   ✓/✗ checklist of which side has been read; how-to-use steps on the first screen; reads typed amounts.

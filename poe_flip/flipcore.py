@@ -213,32 +213,56 @@ def smallest_lot(bid: float, ask: float, beat: int = 1, limit: int = 2000) -> in
 class Advice:
     order_base: int         # base in your order (what you ask for when selling / offer when buying)
     ratio: float            # base per item in your order
-    instant: float          # base you'd get (selling) / pay (buying) by taking the best order now
+    instant: float          # base you'd get (selling) / pay (buying) for the SAME items by trading now
     better: bool            # is posting the order better than doing it instantly?
     extra: float            # how much better than instant, in base
+    qty: int = 0            # items in the order (can be a few under what you have, for a finer price)
+
+
+KEEP_BACK = 0.03            # may hold back up to 3% of the amount if that gets a finer whole-number price
 
 
 def sell_advice(q: int, bid: Optional[float], ask: Optional[float], undercut: int = 1) -> Optional[Advice]:
-    """Selling q items. ask = cheapest other seller (per item), bid = best buyer (per item).
-    The order undercuts the cheapest seller by `undercut` base so it fills first."""
+    """Selling up to q items. ask = cheapest other seller (per item), bid = best buyer (per item).
+    Picks whole numbers that price your order as close UNDER the cheapest seller as possible (so it sells
+    first while getting the most), holding back a few items only if that's worth more overall."""
     if not ask or q < 1:
         return None
-    total = math.ceil(q * ask - 1e-9) - undercut
-    inst = q * bid if bid else 0.0
-    if total < 1:                                   # too few to undercut in whole numbers
-        return Advice(max(1, total), max(1, total) / q, inst, False, 0.0)
+    best = None
+    lo = max(1, math.floor(q * (1 - KEEP_BACK)))
+    for n in range(q, lo - 1, -1):
+        total = math.ceil(n * ask - 1e-9) - undercut
+        if total < 1:
+            continue
+        kept_value = (q - n) * (bid or total / n)          # items held back are still worth something
+        value = total + kept_value
+        if best is None or value > best[0] + 1e-9:
+            best = (value, n, total)
+    if not best:
+        inst = q * bid if bid else 0.0
+        return Advice(1, 1 / q, inst, False, 0.0, q)
+    _, n, total = best
+    inst = n * bid if bid else 0.0
     better = (not bid) or total > inst + 1e-9
-    return Advice(total, total / q, inst, better, total - inst if bid else 0.0)
+    return Advice(total, total / n, inst, better, total - inst if bid else 0.0, n)
 
 
 def buy_advice(q: int, bid: Optional[float], ask: Optional[float], overbid: int = 1) -> Optional[Advice]:
-    """Buying q items: the order beats the best buyer by `overbid` base so sellers fill yours first."""
+    """Buying up to q items: priced as close ABOVE the best buyer as whole numbers allow, so sellers
+    fill yours first while you pay the least; may ask for a few less if that's a finer price."""
     if not bid or q < 1:
         return None
-    total = math.floor(q * bid + 1e-9) + overbid
-    inst = q * ask if ask else 0.0
+    best = None
+    lo = max(1, math.floor(q * (1 - KEEP_BACK)))
+    for n in range(q, lo - 1, -1):
+        total = math.floor(n * bid + 1e-9) + overbid
+        per = total / n
+        if best is None or per < best[0] - 1e-12:
+            best = (per, n, total)
+    _, n, total = best
+    inst = n * ask if ask else 0.0
     better = (not ask) or total < inst - 1e-9
-    return Advice(total, total / q, inst, better, inst - total if ask else 0.0)
+    return Advice(total, total / n, inst, better, inst - total if ask else 0.0, n)
 
 
 def min_qty_for_better(kind: str, bid: float, ask: float, step: int = 1, limit: int = 5000) -> int:

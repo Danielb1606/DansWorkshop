@@ -23,7 +23,7 @@ from tkinter import ttk
 
 import flipcore as fc
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 APP = "PoE Flip"
 IS_WIN = sys.platform == "win32"
 BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -261,7 +261,9 @@ class FlipApp:
         self.item, self.base = self.cfg["item"], self.cfg["base"]
         self.pair_ok = False          # step 1 confirmed
         self.qty_ok = False           # step 2 confirmed
-        self.skip_second = False      # step 4 skipped
+        self.skip_second = False
+        self.block_pair = None        # after "change", don't auto-pick this Faustus pair again until it changes
+        self.block_qty = None         # same for the amount typed in Faustus
         self.last_gold = 0
         self.typed_qty = 0
         self.cur = None
@@ -376,9 +378,19 @@ class FlipApp:
         first, second = w["first"][0], w["second"][0]
         if not s[first]:
             return 3
-        if not s[second] and not (self.skip_second and self.mode != "flip"):
+        if self.mode == "flip" and not s[second]:       # selling/buying only need one side
             return 4
         return 5
+
+    def first_title(self):
+        w = self.words()
+        other = w["second"][0]
+        if self.sides()[other]:                     # already looking at the other side: just say swap
+            return "Now click the ⇄ arrows in Faustus"
+        return w["first"][1]
+
+    def steps_total(self):
+        return 4 if self.mode == "flip" else 3
 
     def qty(self):
         try:
@@ -410,14 +422,17 @@ class FlipApp:
             return
         self.cfg["qty"] = self.qty()
         self.qty_ok = True
+        self.block_qty = self.typed_qty
         self.save()
         self.render(force=True)
 
     def go(self, step):
         if step <= 1:
             self.pair_ok = False
+            self.block_pair = frozenset((self.item, self.base))
         if step <= 2:
             self.qty_ok = False
+            self.block_qty = self.typed_qty
         self.skip_second = False
         self.render(force=True)
 
@@ -467,16 +482,32 @@ class FlipApp:
         self.book.add(v)
         if v.gold:
             self.last_gold = v.gold
-        if not self.pair_ok:                       # step 1: follow whatever is open in Faustus
+        pair = frozenset((v.want, v.have))
+        if self.block_pair and pair != self.block_pair:
+            self.block_pair = None
+        new_pair = pair != frozenset((self.item, self.base))
+        if (not self.pair_ok or new_pair) and pair != self.block_pair:
+            # whatever pair is open in Faustus is the one you're trading: pick it up and move on
             item, base = fc.base_of(v.want, v.have, v.price)
-            if self.mode == "sell" and v.have != fc.CHAOS and v.want == fc.CHAOS:
+            if self.mode == "sell" and v.want == fc.CHAOS and v.have != fc.CHAOS:
                 item, base = v.have, v.want        # "I want chaos, I have X" = selling X
-            self.item, self.base = item, base
+            if self.mode == "buy" and v.have == fc.CHAOS and v.want != fc.CHAOS:
+                item, base = v.want, v.have        # "I want X, I have chaos" = buying X
+            if new_pair:
+                self.qty_ok = False
+            self.item, self.base, self.pair_ok = item, base, True
+            self.cfg["item"], self.cfg["base"] = item, base
+            self.save()
         typed = v.have_qty if v.have == self.item else (v.want_qty if v.want == self.item else 0)
         if typed:
             self.typed_qty = typed
-            if self.pair_ok and not self.qty_ok:
-                self.qty_var.set(str(typed))
+            if self.block_qty is not None and typed != self.block_qty:
+                self.block_qty = None
+            if self.pair_ok and not self.qty_ok and self.block_qty is None:
+                self.qty_var.set(str(typed))           # the amount you typed into Faustus: use it
+                self.qty_ok = True
+                self.cfg["qty"] = typed
+                self.save()
         self.render()
 
     # ---------------------------------------------------------------- drawing
@@ -501,8 +532,8 @@ class FlipApp:
             self.qty_entry.icursor("end")
 
     def header(self, parent, n, title):
-        if n <= 4:
-            self.text(parent, f"Step {n} of 4", MUTED, FS)
+        if n <= self.steps_total():
+            self.text(parent, f"Step {n} of {self.steps_total()}", MUTED, FS)
         self.text(parent, title, GOLD, FBIG, pady=(0, 10))
 
     def render_steps(self):
@@ -511,7 +542,7 @@ class FlipApp:
         page.pack(fill="both", expand=True)
         inner = tk.Frame(page, bg=CARD)
         inner.pack(fill="both", expand=True, padx=16, pady=14)
-        titles = {1: self.words()["q1"], 2: self.words()["q2"], 3: self.words()["first"][1],
+        titles = {1: self.words()["q1"], 2: self.words()["q2"], 3: self.first_title(),
                   4: self.words()["second"][1], 5: "Your order" if self.mode != "flip" else "Your flip"}
         self.header(inner, n, titles[n])
         getattr(self, f"step{n}")(inner)
@@ -525,8 +556,7 @@ class FlipApp:
         w = self.words()
         rows = [(1, w["q1"], f"{self.item} {w['prep']} {self.base}"),
                 (2, w["q2"].replace(f" {self.item}", ""), str(self.qty()) if self.qty_ok else ""),
-                (3, w["first"][1], "read ✓"),
-                (4, w["second"][1], "skipped" if self.skip_second and not self.sides()[w["second"][0]] else "read ✓")]
+                (3, self.first_title(), "read ✓")] + ([(4, w["second"][1], "read ✓")] if self.mode == "flip" else [])
         for k, title, summary in rows:
             done, now = k < n, k == n
             box = tk.Frame(self.body, bg=CARD if now else BG,
@@ -570,7 +600,8 @@ class FlipApp:
         self.base_cb = ttk.Combobox(row2, values=names, state="readonly", width=16, font=F)
         self.base_cb.set(self.base)
         self.base_cb.pack(side="left")
-        self.text(p, "Tip: open the pair in Faustus and this fills itself in.", MUTED, FS, pady=(8, 12))
+        self.text(p, "Easiest: just open the pair in Faustus and type your amount there - "
+                     "I'll pick both up and move on by myself.", MUTED, FS, pady=(8, 12))
         self.big_button(p, "Next", self.confirm_pair).pack(anchor="w")
         other = tk.Frame(p, bg=p["bg"])
         other.pack(fill="x", pady=(16, 0))
@@ -587,8 +618,8 @@ class FlipApp:
         e.bind("<Return>", lambda ev: self.confirm_qty())
         self.qty_entry = e
         tk.Label(row, text=f"  {self.item}", bg=p["bg"], fg=TEXT, font=F).pack(side="left")
-        tip = ("Tip: put them all in one order. Faustus only takes whole numbers, so bigger amounts get a finer price."
-               if self.mode != "flip" else "Bigger flips leave more room for whole-number prices.")
+        tip = ("Or type it into Faustus and I'll pick it up." if self.mode != "flip"
+               else "Bigger flips leave more room for whole-number prices.")
         self.text(p, tip, MUTED, FS, pady=(8, 12))
         self.big_button(p, "Next", self.confirm_qty).pack(anchor="w")
         if self.pair_ok and not self.qty_ok:
@@ -644,7 +675,8 @@ class FlipApp:
         f = fc.sell_advice if self.mode == "sell" else fc.buy_advice
         a = f(q, bid, ask, self.cfg["beat"])
         if a and a.better:
-            want, have = (f"{a.order_base} {B}", f"{q} {I}") if self.mode == "sell" else (f"{q} {I}", f"{a.order_base} {B}")
+            n = a.qty or q
+            want, have = (f"{a.order_base} {B}", f"{n} {I}") if self.mode == "sell" else (f"{n} {I}", f"{a.order_base} {B}")
             self.faustus_box(p, want, have)
             self.text(p, "Then press Place Order.", TEXT, FB, pady=(0, 8))
             each = FlipApp.fmt(a.ratio)
@@ -658,12 +690,17 @@ class FlipApp:
                 if ask:
                     self.text(p, f"Buying instantly would cost about {FlipApp.fmt(a.instant)} {fc.short(B)}. "
                                  f"This saves you {FlipApp.fmt(a.extra)}.", GREEN, FB, pady=(6, 0))
-            self.text(p, f"Faustus will show the ratio as {fc.faustus_ratio(*((a.order_base, q) if self.mode == 'sell' else (q, a.order_base)))}."
+            if n < q:
+                self.text(p, f"I left {q - n} out on purpose - with whole numbers, {n} gets a better price "
+                             f"per {fc.short(I)}. Sell the rest next time.", MUTED, FS, pady=(6, 0))
+            if not (ask and bid):
+                self.text(p, "Optional: click the ⇄ arrows in Faustus and I'll also show how this compares "
+                             f"with {'selling' if self.mode == 'sell' else 'buying'} instantly.", MUTED, FS, pady=(6, 0))
+            self.text(p, f"Faustus will show the ratio as {fc.faustus_ratio(*((a.order_base, n) if self.mode == 'sell' else (n, a.order_base)))}."
                          + (f"  Gold: about {self.last_gold:,}." if self.last_gold else ""), MUTED, FS, pady=(6, 0))
         elif a and not a.instant:
             self.text(p, f"{q} is too few to beat the other {'sellers' if self.mode == 'sell' else 'buyers'} "
-                         f"in whole {fc.short(B)}. Try a bigger amount, or go back and read the other side "
-                         f"so I can compare with trading instantly.", TEXT)
+                         f"in whole {fc.short(B)}. Try a bigger amount.", TEXT)
         elif a:
             verb = "Sell" if self.mode == "sell" else "Buy"
             want, have = (B, f"{q} {I}") if self.mode == "sell" else (f"{q} {I}", B)
