@@ -225,8 +225,8 @@ def sell_advice(q: int, bid: Optional[float], ask: Optional[float], undercut: in
         return None
     total = math.ceil(q * ask - 1e-9) - undercut
     inst = q * bid if bid else 0.0
-    if total < 1:
-        total = 1
+    if total < 1:                                   # too few to undercut in whole numbers
+        return Advice(max(1, total), max(1, total) / q, inst, False, 0.0)
     better = (not bid) or total > inst + 1e-9
     return Advice(total, total / q, inst, better, total - inst if bid else 0.0)
 

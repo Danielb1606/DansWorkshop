@@ -32,7 +32,13 @@ Reading = screenshots of the game window + text recognition (RapidOCR, onnxrunti
 
 ## Decisions (from Dan)
 - Small overlay layout; scanner as a pop-out. Reads automatically every few seconds (not a hotkey).
-- Main use (1.1.0): pick what you're SELLING (or buying) and the amount; it reads both sides and gives the
+- 1.2.0: Dan found 1.1 too complicated - the app now WALKS YOU THROUGH it (FlipApp.step()):
+  1 what are you selling (follows Faustus) -> 2 how many -> 3 show me the main side in Faustus (auto-advances
+  when read) -> 4 click ⇄ for the other side (auto-advances; skippable except Flip) -> 5 your order, in the same
+  'In Faustus, set: I want / I have' box. Two looks, Dan's choice to have both: one step per screen (default)
+  or a self-ticking checklist; switch at the bottom left (settings 'style'). Sell / buy / flip picked by small
+  'I'm buying instead' links on step 1. Too few to undercut in whole numbers -> says trade instantly + 'Use N'.
+- Earlier (1.1.0): pick what you're SELLING (or buying) and the amount; it reads both sides and gives the
   exact order to type into Faustus + its ratio, compared with trading instantly. Modes: Sell (default), Buy, Flip.
   Sell order = cheapest seller's price minus "beat by" (1 base) so it fills first; Buy = best buyer + 1.
   If the gap is too small at that amount it says trade instantly and offers the smallest amount that's worth an order.
@@ -51,6 +57,7 @@ checks the built exe can read a screenshot, then publishes `PoEFlip.exe` as rele
 (make_latest false - the Workshop's self-update uses /releases/latest). Run `python poe_flip/tests/test_flip.py --ocr` first.
 
 ## History
+- 1.2.0 - guided walkthrough (steps or checklist), plain wording, no settings on screen.
 - 1.1.0 - Sell / Buy / Flip modes: choose the currency you're selling and get the recommended order and ratio;
   ✓/✗ checklist of which side has been read; how-to-use steps on the first screen; reads typed amounts.
 - 1.0.0 - first version: live Faustus reading, buy/sell orders, smallest profitable size, flip log, scanner.
