@@ -1028,6 +1028,9 @@ class Hub:
         if not app.installed and app.id == "obsidian":
             self.install_obsidian()
             return
+        if not app.installed and app.kind == "github-exe" and not app.import_from:
+            self.update_app(app, fresh=True)             # download it from its GitHub releases
+            return
         if not app.installed:
             if core.expand(app.import_from).joinpath(app.exe).is_file():
                 self.import_all()
@@ -1101,23 +1104,28 @@ class Hub:
             self.refresh_cards()
             self._paint_rail()
 
-    def update_app(self, app):
+    def update_app(self, app, fresh=False):
         info = self.update_for(app) or self.checker.results.get(app.id)
-        if not info:
+        if not info and not fresh:
             return
         if self.is_running(app):
             messagebox.showinfo(core.APP_NAME, f"Close {app.name} first, then press Update again.", parent=self.root)
             return
-        self.busy[app.id] = "Updating…"
-        self.say(f"Updating {app.name}…", "accent")
+        self.busy[app.id] = "Installing…" if fresh else "Updating…"
+        self.say(f"{'Installing' if fresh else 'Updating'} {app.name}…", "accent")
 
         def work():
+            nonlocal info
             err = None
             try:
+                if not info:
+                    info = core.latest_for(app)
+                    if not info:
+                        raise RuntimeError("couldn't find it on GitHub - check your internet and try again")
                 core.install_update(app, info, lambda f: self.root.after(0, lambda: self._progress(app, f)))
             except Exception as e:
                 err = str(e)
-            self.root.after(0, lambda: self._updated(app, info, err))
+            self.root.after(0, lambda: self._updated(app, info, err, fresh))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -1127,11 +1135,11 @@ class Hub:
         if c and c.winfo_exists():
             c.btn.set(self.busy[app.id], "plain")
 
-    def _updated(self, app, info, err):
+    def _updated(self, app, info, err, fresh=False):
         self.busy.pop(app.id, None)
-        self._drop_msg(f"Updating {app.name}…")
+        self._drop_msg(f"{'Installing' if fresh else 'Updating'} {app.name}…")
         if err:
-            self.say(f"{app.name} didn't update: {err}", "bad")
+            self.say(f"{app.name} didn't {'install' if fresh else 'update'}: {err}", "bad")
         else:
             st = core.app_state(self.state, app.id)
             st["version"] = info.version
@@ -1141,8 +1149,8 @@ class Hub:
             st["recapture"] = True
             st["seen_version"] = info.version
             core.save_state(self.state)
-            core.log_activity(app.name, f"updated to v{info.version}")
-            self.say(f"{app.name} is now on v{info.version}.", "good")
+            core.log_activity(app.name, f"installed v{info.version}" if fresh else f"updated to v{info.version}")
+            self.say(f"{app.name} v{info.version} is installed." if fresh else f"{app.name} is now on v{info.version}.", "good")
         if self.page == "updates":
             self.show("updates")
         else:

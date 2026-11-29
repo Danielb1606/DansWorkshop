@@ -15,6 +15,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -26,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-__version__ = "1.3.8"
+__version__ = "1.4.0"
 APP_NAME = "Dan's Workshop"
 EXE_NAME = "Dan's Workshop.exe"
 HUB_REPO = "Danielb1606/DansWorkshop"
@@ -218,6 +219,11 @@ BUILTIN = [
         external=[r"%LOCALAPPDATA%\Programs\Obsidian\Obsidian.exe", r"%PROGRAMFILES%\Obsidian\Obsidian.exe",
                   r"%LOCALAPPDATA%\Obsidian\Obsidian.exe"],
         colour="#2e2640", blurb="Your notes.", icon="app_obsidian.png"),
+    AppDef(
+        # built from poe_flip/ in this repo; its releases are tagged flip-v<version> (never "latest")
+        id="poe-flip", name="PoE Flip", folder="PoE Flip", exe="PoEFlip.exe", kind="github-exe",
+        repo="Danielb1606/DansWorkshop", asset="PoEFlip.exe", icon="app_poe-flip.png",
+        colour="#2a3324", blurb="Reads Faustus and works out currency flips."),
 ]
 
 
@@ -349,12 +355,17 @@ def github_releases(repo: str) -> List[dict]:
     return http_json(f"https://api.github.com/repos/{repo}/releases?per_page=40")
 
 
+def tag_version(tag) -> str:
+    """v1.4.0 -> 1.4.0, flip-v1.0.0 -> 1.0.0 (apps that share the Workshop repo use a name prefix)."""
+    return re.sub(r"^\D*", "", str(tag or ""))
+
+
 def match_release_by_size(releases: List[dict], asset: str, size: int) -> str:
     """Work out which release an exe came from by its exact size."""
     for rel in releases:
         for a in rel.get("assets", []):
             if a.get("name") == asset and int(a.get("size") or -1) == size:
-                return str(rel.get("tag_name", "")).lstrip("vV")
+                return tag_version(rel.get("tag_name", ""))
     return ""
 
 
@@ -413,7 +424,7 @@ def latest_for(app: AppDef, releases: Optional[List[dict]] = None) -> Optional[U
                 continue
             a = next((x for x in rel.get("assets", []) if x.get("name") == app.asset), None)
             if a:
-                return UpdateInfo(str(rel.get("tag_name", "")).lstrip("vV"), (rel.get("body") or "").strip(),
+                return UpdateInfo(tag_version(rel.get("tag_name", "")), (rel.get("body") or "").strip(),
                                   a["browser_download_url"], int(a.get("size") or 0))
         return None
     return None
@@ -457,6 +468,9 @@ def install_update(app: AppDef, info: UpdateInfo, progress=lambda f: None) -> No
         new, old = exe.with_name(exe.stem + ".workshop-new.exe"), exe.with_name(exe.stem + ".workshop-old.exe")
         new.unlink(missing_ok=True)
         download(info.url, new, info.size, "", progress)
+        if not exe.exists():                             # first install straight from GitHub
+            _retry(lambda: os.replace(new, exe))
+            return
         if exe.exists() and exe.stat().st_size == info.size:
             new.unlink(missing_ok=True)                  # the app already updated itself meanwhile
             return

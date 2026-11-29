@@ -217,4 +217,18 @@ check(next(a for a in core.BUILTIN if a.id == "poker-trainer").name == "Poker Tr
 core.rename_app("poker-trainer", "", core.load_state())
 check(next(a for a in core.all_apps(core.load_state()) if a.id == "poker-trainer").name == "Poker Trainer", "rename reset")
 
+
+# PoE Flip: release tags with a prefix, and a first install straight from a release
+check(core.tag_version("flip-v1.0.0") == "1.0.0" and core.tag_version("v1.4.0") == "1.4.0", "tag versions")
+rels = [{"tag_name": "flip-v1.0.1", "assets": [{"name": "PoEFlip.exe", "size": 3000}]},
+        {"tag_name": "v1.4.0", "assets": [{"name": "DansWorkshop.zip", "size": 9}]}]
+pf = next(a for a in core.BUILTIN if a.id == "poe-flip")
+check(core.match_release_by_size(rels, "PoEFlip.exe", 3000) == "1.0.1", "flip version by size")
+src = tmp / "PoEFlip-download.exe"; src.write_bytes(b"f" * 3000)
+info = core.UpdateInfo("1.0.1", "", src.resolve().as_uri(), 3000)
+check(not pf.installed, "flip not installed yet")
+core.install_update(pf, info)
+check(pf.installed and pf.exe_path.stat().st_size == 3000, "flip installed fresh")
+check(not list(pf.dir.glob("*.workshop-*")), "no temp files left")
+
 print(f"all {ok} checks passed")

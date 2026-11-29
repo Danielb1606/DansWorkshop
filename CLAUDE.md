@@ -42,6 +42,11 @@ opens, shows and updates them. Owner: GitHub `Danielb1606`. Repo: `Danielb1606/D
   missing. When Obsidian closes, changed vaults are zipped to `backups\Obsidian\<vault>\` (keep 20); Restore
   keeps the current version renamed "before restore". Install Obsidian button downloads the latest installer
   from obsidianmd/obsidian-releases and runs it as the normal user.
+- **PoE Flip** (`poe-flip`, kind `github-exe`): Dan's Path of Exile currency-flip helper. Source lives in THIS repo
+  under `poe_flip/` (its own notes: `poe_flip/CLAUDE.md`), built by `.github/workflows/flip.yml` and released as
+  `flip-v<version>` with asset `PoEFlip.exe`, never marked "latest". `tag_version()` strips the `flip-` prefix.
+  No import source, so its Install button downloads the newest release straight into `apps\PoE Flip\`.
+  (A stopgap HTML calculator from the same chat may sit in `apps\PoE Flip Calculator\`; it's not a tile.)
 - Custom apps: "Add an app" copies the exe's folder into apps\ (kind `custom`, no updates).
 
 ## Behaviour decisions (from Dan)
@@ -74,6 +79,8 @@ Bump `__version__` in workshop/core.py and push to main. The workflow tests, bui
 Run `python tests/test_core.py` first.
 
 ## History
+- 1.4.0 - PoE Flip tile; github-exe apps without an import source install straight from their releases
+  (Install button); release tags may carry a name prefix (flip-v1.0.0).
 - 1.0.0 - first version.
 - 1.3.8 - app updates use their own temp names (.workshop-new.exe) so they never collide with Daniels Assignment's self-updater (.new.exe), skip if the app already updated itself, retry locked files, restore on failure.
 - 1.3.7 - Rename… and Change picture… at the top of every tile's ⋯ menu (state apps[id].name; empty = default);

@@ -1,0 +1,43 @@
+# PoE Flip - notes for Claude
+
+Read this before changing anything. Keep it up to date in the same commit as the change.
+
+## What it is
+A small always-on-top helper for flipping currency at Faustus's Currency Exchange in Path of Exile 1
+(Dan plays Hardcore - currently Hardcore Covens). Python 3.12 + Tkinter, one-file PyInstaller exe
+`PoEFlip.exe`, shown in Dan's Workshop as the `poe-flip` tile (installed from this repo's releases).
+
+**It only reads.** Dan's rule: it must never press anything, click, type or send input to the game.
+Reading = screenshots of the game window + text recognition (RapidOCR, onnxruntime). Keep it that way.
+
+## How it works
+- `flipcore.py` (no Windows needed, fully tested): panel parsing, flip maths, the order book of both sides,
+  the hourly scanner, currency names (GGG metadata ids -> names in `METADATA`).
+- `flip.py`: the window, the reader thread, the scanner pop-out, `--selftest <png> <out.json>` for the build.
+- Reader: every `interval` s (default 3), only while the foreground window title starts with "Path of Exile".
+  First finds the "MARKET RATIO" label by reading the whole game window (at most every 6 s), then only reads
+  the panel area (`panel_rect`, sized from the label so it works at any resolution). If the panel picture is
+  unchanged (hash), no text reading happens. Exclusive fullscreen may capture black: use windowed fullscreen.
+- Faustus shows ONE side at a time: "Market ratio a : b" = a of I-want for b of I-have at the best order.
+  `I want X / I have chaos` -> what sellers ask for X; swapping gives what buyers pay. `Book` keeps both sides
+  (15 min max age) and the overlay combines them. Unchanged screen re-confirms the last reading every 30 s.
+- Orders are whole numbers: buy = floor(n*bid)+beat, sell = ceil(n*ask)-beat; smallest_lot finds the first
+  lot size that profits. Base currency = Chaos if in the pair, else the cheaper one.
+- Scanner: `https://web.poecdn.com/api/currency-exchange/<hour>` (public, hourly digests, no current hour,
+  ~2 MB, all leagues). Ratios are per-currency amounts; we take min/max price of the hour as a spread hint.
+  Cached as `poe_flip_data/market_<hour>.json`.
+- Data lives next to the exe in `poe_flip_data/` (settings.json, flips.json, errors.txt) - portable.
+- Icon: `flip.ico` (gold orb with "PoE" + green flip arrows, "FLIP" underneath); the Workshop tile uses the
+  same picture (`assets/app_poe-flip.png`). Window icons via WM_SETICON (never iconphoto).
+
+## Decisions (from Dan)
+- Small overlay layout; scanner as a pop-out. Reads automatically every few seconds (not a hotkey).
+
+## Releasing
+Bump `__version__` in `poe_flip/flip.py`, push to main. `.github/workflows/flip.yml` runs the checks
+(including real OCR on `tests/fixtures/*.png`, crops of Dan's Faustus screenshots at 2560x1080), builds,
+checks the built exe can read a screenshot, then publishes `PoEFlip.exe` as release `flip-v<version>`
+(make_latest false - the Workshop's self-update uses /releases/latest). Run `python poe_flip/tests/test_flip.py --ocr` first.
+
+## History
+- 1.0.0 - first version: live Faustus reading, buy/sell orders, smallest profitable size, flip log, scanner.

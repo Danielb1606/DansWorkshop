@@ -3,3 +3,4 @@ _dev_workshop/
 build/
 dist/
 *.spec
+poe_flip/poe_flip_data/
