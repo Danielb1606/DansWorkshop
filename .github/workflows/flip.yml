@@ -49,7 +49,7 @@ jobs:
         run: >
           pyinstaller --noconfirm --onefile --windowed --name PoEFlip
           --icon poe_flip/flip.ico --add-data "poe_flip/flip.ico;."
-          --paths poe_flip --collect-data rapidocr_onnxruntime
+          --paths poe_flip --collect-all rapidocr_onnxruntime
           poe_flip/flip.py
 
       - name: Check the built app can read a screenshot

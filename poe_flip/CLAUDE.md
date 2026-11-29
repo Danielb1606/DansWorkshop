@@ -33,6 +33,11 @@ Reading = screenshots of the game window + text recognition (RapidOCR, onnxrunti
 ## Decisions (from Dan)
 - Small overlay layout; scanner as a pop-out. Reads automatically every few seconds (not a hotkey).
 
+## Packaging
+RapidOCR loads its parts by name at runtime, so the build needs `--collect-all rapidocr_onnxruntime`
+(with only --collect-data the exe fails: "module 'ch_ppocr_v3_det' has no attribute 'TextDetector'").
+The build's self-test step catches this before anything is released.
+
 ## Releasing
 Bump `__version__` in `poe_flip/flip.py`, push to main. `.github/workflows/flip.yml` runs the checks
 (including real OCR on `tests/fixtures/*.png`, crops of Dan's Faustus screenshots at 2560x1080), builds,
