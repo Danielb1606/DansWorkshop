@@ -23,7 +23,7 @@ from tkinter import ttk
 
 import flipcore as fc
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 APP = "PoE Flip"
 IS_WIN = sys.platform == "win32"
 BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -248,19 +248,25 @@ class Stepper(tk.Frame):
 # ----------------------------------------------------------------------------- the window
 
 class FlipApp:
+    MODES = (("sell", "Sell"), ("buy", "Buy"), ("flip", "Flip"))
+
     def __init__(self):
-        self.cfg = {**DEFAULTS, **load_json(SETTINGS, {})}
+        self.cfg = {**DEFAULTS, "mode": "sell", "qty": 10, **load_json(SETTINGS, {})}
         self.flips = load_json(LOG, [])
         self.book = fc.Book()
-        self.focus = None           # (item, base)
+        self.item, self.base = "Exalted Orb", fc.CHAOS
+        self.have_pair = False
+        self.last_pair = None
+        self.last_qty_seen = None
         self.last_gold = 0
+        self.cur = None
         self.q = queue.Queue()
         self.scanner = None
 
         self.root = tk.Tk()
         self.root.title(APP)
         self.root.configure(bg=BG)
-        self.root.minsize(360, 300)
+        self.root.minsize(380, 360)
         if self.cfg.get("geom"):
             try:
                 self.root.geometry(self.cfg["geom"])
@@ -290,48 +296,111 @@ class FlipApp:
         self.pause_btn = Btn(top, "Pause", self.toggle_pause, "ghost")
         self.pause_btn.pack(side="right", padx=(0, 4))
 
+        modes = tk.Frame(r, bg=BG)
+        modes.pack(fill="x", padx=12, pady=(2, 4))
+        self.mode_btns = {}
+        for key, label in self.MODES:
+            b = tk.Label(modes, text=label, font=FB, padx=16, pady=5, cursor="hand2")
+            b.pack(side="left", padx=(0, 2))
+            b.bind("<Button-1>", lambda e, k=key: self.set_mode(k))
+            self.mode_btns[key] = b
+
         card = tk.Frame(r, bg=CARD, highlightbackground=LINE, highlightthickness=1)
         card.pack(fill="both", expand=True, padx=12, pady=4)
-        self.pair = tk.Label(card, text="", bg=CARD, fg=GOLD, font=FBIG, anchor="w")
-        self.pair.pack(fill="x", padx=12, pady=(10, 2))
-        self.sides = tk.Label(card, text="", bg=CARD, fg=TEXT, font=F, anchor="w", justify="left")
-        self.sides.pack(fill="x", padx=12)
+        self.card = card
+
+        pick = tk.Frame(card, bg=CARD)
+        pick.pack(fill="x", padx=12, pady=(10, 4))
+        self.verb = tk.Label(pick, text="Selling", bg=CARD, fg=MUTED, font=FS, width=7, anchor="w")
+        self.verb.pack(side="left")
+        names = sorted(fc.KNOWN)
+        style = ttk.Style(r)
+        style.theme_use("clam")
+        style.configure("TCombobox", fieldbackground=RAISED, background=RAISED, foreground=TEXT, arrowcolor=GOLD,
+                        bordercolor=LINE, lightcolor=RAISED, darkcolor=RAISED)
+        style.map("TCombobox", fieldbackground=[("readonly", RAISED)], foreground=[("readonly", TEXT)],
+                  selectbackground=[("readonly", RAISED)], selectforeground=[("readonly", TEXT)])
+        r.option_add("*TCombobox*Listbox.background", CARD)
+        r.option_add("*TCombobox*Listbox.foreground", TEXT)
+        r.option_add("*TCombobox*Listbox.selectBackground", GOLD_BG)
+        self.item_cb = ttk.Combobox(pick, values=names, state="readonly", width=17)
+        self.item_cb.pack(side="left")
+        self.prep = tk.Label(pick, text="for", bg=CARD, fg=MUTED, font=FS)
+        self.prep.pack(side="left", padx=6)
+        self.base_cb = ttk.Combobox(pick, values=names, state="readonly", width=13)
+        self.base_cb.pack(side="left")
+        Btn(pick, "⇄", self.swap_pair, "ghost").pack(side="left", padx=(6, 0))
+        self.item_cb.bind("<<ComboboxSelected>>", lambda e: self.picked())
+        self.base_cb.bind("<<ComboboxSelected>>", lambda e: self.picked())
 
         ctl = tk.Frame(card, bg=CARD)
-        ctl.pack(fill="x", padx=12, pady=8)
+        ctl.pack(fill="x", padx=12, pady=(4, 6))
+        self.qty = Stepper(ctl, "Amount", self.cfg["qty"], 1, self.changed)
         self.lot = Stepper(ctl, "Per flip", self.cfg["lot"], 1, self.changed)
-        self.lot.pack(side="left")
         self.beat = Stepper(ctl, "Beat by", self.cfg["beat"], 1, self.changed)
-        self.beat.pack(side="left", padx=(12, 0))
 
-        self.o1 = self.order_box(card, "1  Buy order")
-        self.o2 = self.order_box(card, "2  When it fills, sell order")
-        self.result = tk.Label(card, text="", bg=CARD, fg=TEXT, font=FB, anchor="w", justify="left")
-        self.result.pack(fill="x", padx=12, pady=(6, 2))
-        self.hint = tk.Label(card, text="", bg=CARD, fg=MUTED, font=FS, anchor="w", justify="left")
-        self.hint.pack(fill="x", padx=12, pady=(0, 10))
-        self.use_lot = Btn(card, "", lambda: None, "ghost")
+        self.market = tk.Label(card, text="", bg=CARD, fg=TEXT, font=F, anchor="w", justify="left")
+        self.market.pack(fill="x", padx=12, pady=(2, 6))
+
+        ans = tk.Frame(card, bg=GOLD_BG, highlightbackground="#4a3d1e", highlightthickness=1)
+        ans.pack(fill="x", padx=12, pady=3)
+        self.ans_title = tk.Label(ans, text="", bg=GOLD_BG, fg=MUTED, font=FS, anchor="w")
+        self.ans_title.pack(fill="x", padx=10, pady=(7, 0))
+        self.ans = tk.Label(ans, text="", bg=GOLD_BG, fg=TEXT, font=FBIG, anchor="w", justify="left")
+        self.ans.pack(fill="x", padx=10)
+        self.ans_sub = tk.Label(ans, text="", bg=GOLD_BG, fg=GOLD_HI, font=FB, anchor="w", justify="left")
+        self.ans_sub.pack(fill="x", padx=10, pady=(0, 8))
+        self.ans2 = tk.Label(card, text="", bg=CARD, fg=TEXT, font=FB, anchor="w", justify="left")
+
+        self.note = tk.Label(card, text="", bg=CARD, fg=MUTED, font=FS, anchor="w", justify="left")
+        self.note.pack(fill="x", padx=12, pady=(6, 4))
+        self.fix = Btn(card, "", lambda: None, "ghost")
 
         bot = tk.Frame(r, bg=BG)
         bot.pack(fill="x", padx=12, pady=(4, 10))
         Btn(bot, "Scanner", self.open_scanner, "gold").pack(side="left")
-        Btn(bot, "Log this flip", self.log_flip).pack(side="left", padx=6)
+        self.log_btn = Btn(bot, "Log this flip", self.log_flip)
         self.total = tk.Label(bot, text="", bg=BG, fg=MUTED, font=FS)
         self.total.pack(side="right")
         self.root.bind("<Configure>", lambda e: self._wrap())
-
-    def order_box(self, parent, title):
-        f = tk.Frame(parent, bg=GOLD_BG, highlightbackground="#4a3d1e", highlightthickness=1)
-        f.pack(fill="x", padx=12, pady=3)
-        tk.Label(f, text=title, bg=GOLD_BG, fg=MUTED, font=FS, anchor="w").pack(fill="x", padx=10, pady=(6, 0))
-        lab = tk.Label(f, text="", bg=GOLD_BG, fg=TEXT, font=FB, anchor="w", justify="left")
-        lab.pack(fill="x", padx=10, pady=(0, 7))
-        return lab
+        self.set_mode(self.cfg.get("mode", "sell"), save=False)
 
     def _wrap(self):
-        w = max(200, self.root.winfo_width() - 50)
-        for l in (self.sides, self.result, self.hint, self.o1, self.o2):
+        w = max(220, self.root.winfo_width() - 84)
+        for l in (self.market, self.ans, self.ans_sub, self.ans2, self.note):
             l.configure(wraplength=w)
+
+    # ---- choices
+    def set_mode(self, mode, save=True):
+        self.cfg["mode"] = mode
+        for k, b in self.mode_btns.items():
+            on = k == mode
+            b.configure(bg=GOLD if on else RAISED, fg="#1a1408" if on else TEXT)
+        self.verb.configure(text={"sell": "Selling", "buy": "Buying", "flip": "Flipping"}[mode])
+        self.prep.configure(text={"sell": "for", "buy": "with", "flip": "in"}[mode])
+        for w in (self.qty, self.lot, self.beat):
+            w.pack_forget()
+        if mode == "flip":
+            self.lot.pack(side="left")
+            self.beat.pack(side="left", padx=(12, 0))
+            self.log_btn.pack(side="left", padx=6)
+        else:
+            self.qty.pack(side="left")
+            self.log_btn.pack_forget()
+        if save:
+            self.save()
+        self.refresh()
+
+    def picked(self):
+        i, b = self.item_cb.get(), self.base_cb.get()
+        if i and b and i != b:
+            self.item, self.base, self.have_pair = i, b, True
+        self.refresh()
+
+    def swap_pair(self):
+        self.item, self.base = self.base, self.item
+        self.have_pair = True
+        self.refresh()
 
     # ---- events
     def poll(self):
@@ -343,21 +412,35 @@ class FlipApp:
                     self.dot.configure(fg={"good": GREEN, "bad": RED}.get(tone, MUTED))
                     self.status.configure(text=text)
                 elif kind == "reading":
-                    self.book.add(v)
-                    if v.gold:
-                        self.last_gold = v.gold
-                    item, base = fc.base_of(v.want, v.have, v.price)
-                    self.focus = (item, base)
-                    self.refresh()
-                elif kind == "scan":
-                    if self.scanner:
-                        self.scanner.show(*v)
+                    self.got(v)
+                elif kind == "scan" and self.scanner:
+                    self.scanner.show(*v)
         except queue.Empty:
             pass
         self.root.after(250, self.poll)
 
+    def got(self, v):
+        self.book.add(v)
+        if v.gold:
+            self.last_gold = v.gold
+        pair = frozenset((v.want, v.have))
+        if pair != self.last_pair:              # a new pair in Faustus: follow it
+            self.last_pair = pair
+            if {self.item, self.base} != set(pair):
+                self.item, self.base = fc.base_of(v.want, v.have, v.price)
+            self.have_pair = True
+        # an amount typed in Faustus for the currency you're trading becomes the amount here
+        typed = v.have_qty if v.have == self.item else (v.want_qty if v.want == self.item else 0)
+        if typed and typed != self.last_qty_seen:
+            self.last_qty_seen = typed
+            if self.cfg["mode"] != "flip":
+                self.qty.v = typed
+                self.qty.lab.configure(text=str(typed))
+                self.cfg["qty"] = typed
+        self.refresh()
+
     def changed(self):
-        self.cfg["lot"], self.cfg["beat"] = self.lot.v, self.beat.v
+        self.cfg["qty"], self.cfg["lot"], self.cfg["beat"] = self.qty.v, self.lot.v, self.beat.v
         self.save()
         self.refresh()
 
@@ -382,84 +465,141 @@ class FlipApp:
         self.save()
         self.root.destroy()
 
-    # ---- the numbers
+    # ---- the answer
+    def show_fix(self, text, cmd):
+        self.fix.configure(text=text)
+        self.fix.cmd = cmd
+        self.fix.pack(anchor="w", padx=12, pady=(0, 10))
+
+    def answer(self, title, big, sub="", note="", tone=TEXT):
+        self.ans_title.configure(text=title)
+        self.ans.configure(text=big, fg=tone)
+        self.ans_sub.configure(text=sub)
+        self.note.configure(text=note)
+
     def refresh(self):
         self.pin.configure(text="On top ✓" if self.cfg["topmost"] else "On top")
-        self.use_lot.pack_forget()
+        self.fix.pack_forget()
+        self.ans2.pack_forget()
         self.cur = None
-        if not self.focus:
-            self.pair.configure(text="No pair yet")
-            self.sides.configure(text="Open the Currency Exchange at Faustus and pick a pair. "
-                                      "Then swap the two currencies once so both sides get read.")
-            for l in (self.o1, self.o2, self.result, self.hint):
-                l.configure(text="")
-            self.o1.configure(text="–")
-            self.o2.configure(text="–")
-            self.update_total()
-            return
-        item, base = self.focus
+        self.item_cb.set(self.item)
+        self.base_cb.set(self.base)
+        mode = self.cfg["mode"]
+        item, base = self.item, self.base
         I, B = fc.short(item), fc.short(base)
-        self.pair.configure(text=f"{item}  ·  priced in {base}")
         ask, bid, ra, rb = self.book.sides(item, base)
-        lines = [f"Sellers want:  {self.fmt(ask)} {B} each   {self.age(ra)}" if ask else
-                 f"Sellers want:  not read yet - in Faustus pick  I want {I}, I have {B}",
-                 f"Buyers pay:    {self.fmt(bid)} {B} each   {self.age(rb)}" if bid else
-                 f"Buyers pay:    not read yet - swap to  I want {B}, I have {I}"]
-        self.sides.configure(text="\n".join(lines))
-        if not (ask and bid):
-            self.o1.configure(text="Waiting for both sides…")
-            self.o2.configure(text="Swap the two currencies in Faustus once and this fills in.")
-            self.result.configure(text="", fg=TEXT)
-            self.hint.configure(text="")
-            self.update_total()
+
+        # what's been read so far, with the one thing to do next
+        sellers = (f"✓  Cheapest seller:  {self.fmt(ask)} {B} per {I}   {self.age(ra)}" if ask else
+                   f"✗  Cheapest seller:  not read yet - in Faustus pick  I want {I} / I have {B}")
+        buyers = (f"✓  Best buyer:  {self.fmt(bid)} {B} per {I}   {self.age(rb)}" if bid else
+                  f"✗  Best buyer:  not read yet - click the ⇄ arrows in Faustus once")
+        self.market.configure(text=f"{sellers}\n{buyers}")
+        self.update_total()
+
+        if not self.have_pair and not (ask or bid):
+            self.answer("How to use it",
+                        "Open Faustus and pick the pair.",
+                        "",
+                        f"1. In Faustus, choose the two currencies (for example I want Chaos, I have {I}).\n"
+                        f"2. Click the ⇄ arrows in Faustus once, so both sides get read.\n"
+                        f"3. Pick Sell or Buy here and set the amount. The order to type in appears here.")
             return
-        if bid >= ask:
-            self.o1.configure(text="Buyers are paying as much as sellers ask - no gap to flip.")
-            self.o2.configure(text="–")
-            self.result.configure(text="")
-            self.hint.configure(text="Prices may have just moved; it'll update on the next read.")
-            self.update_total()
+        if ask and bid and bid >= ask:
+            self.answer("Prices just crossed", "Read again in a moment.", "",
+                        "Buyers are paying as much as sellers ask - this usually clears within seconds.")
+            return
+        if mode == "sell":
+            self.sell_view(item, base, I, B, ask, bid)
+        elif mode == "buy":
+            self.buy_view(item, base, I, B, ask, bid)
+        else:
+            self.flip_view(item, base, I, B, ask, bid)
+
+    def sell_view(self, item, base, I, B, ask, bid):
+        q = self.qty.v
+        a = fc.sell_advice(q, bid, ask, self.beat.v)
+        if not a:
+            self.answer("Recommended order", "Need the sellers' price first.", "",
+                        f"In Faustus pick  I want {I} / I have {B}  - that shows the cheapest seller.")
+            return
+        if bid and not a.better:
+            self.answer("Sell instantly", f"About {self.fmt(a.instant)} {B} for {q} {I}",
+                        f"In Faustus: I want {B} / I have {q} {I}, at the market ratio",
+                        f"At {q} the gap between buyers and sellers is smaller than one {B}, so a waiting "
+                        f"order can't beat selling straight away.")
+            best = fc.min_qty_for_better("sell", bid, ask, self.beat.v)
+            if best:
+                self.show_fix(f"Sell {best} or more to make an order worth it - use {best}", lambda: self.qty.set(best))
+            return
+        sub = f"Ratio {fc.faustus_ratio(a.order_base, q)}   ·   {self.fmt(a.ratio)} {B} each"
+        note = (f"That's {self.beat.v} {B} under the cheapest seller, so yours sells first. "
+                + (f"Selling instantly would get about {self.fmt(a.instant)} {B} - this gets "
+                   f"{self.fmt(a.extra)} more." if bid else "Read the buyers' side too to compare with selling instantly."))
+        if self.last_gold:
+            note += f"  Gold: about {self.last_gold:,}."
+        self.answer("Type this into Faustus", f"I want  {a.order_base} {base}\nI have  {q} {item}", sub, note)
+
+    def buy_view(self, item, base, I, B, ask, bid):
+        q = self.qty.v
+        a = fc.buy_advice(q, bid, ask, self.beat.v)
+        if not a:
+            self.answer("Recommended order", "Need the buyers' price first.", "",
+                        f"In Faustus pick  I want {B} / I have {I}  - that shows the best buyer.")
+            return
+        if ask and not a.better:
+            self.answer("Buy instantly", f"About {self.fmt(a.instant)} {B} for {q} {I}",
+                        f"In Faustus: I want {q} {I} / I have {B}, at the market ratio",
+                        f"At {q} the gap is smaller than one {B}, so a waiting order can't beat buying straight away.")
+            best = fc.min_qty_for_better("buy", bid, ask, self.beat.v)
+            if best:
+                self.show_fix(f"Buy {best} or more to make an order worth it - use {best}", lambda: self.qty.set(best))
+            return
+        sub = f"Ratio {fc.faustus_ratio(q, a.order_base)}   ·   {self.fmt(a.ratio)} {B} each"
+        note = (f"That's {self.beat.v} {B} more than the best buyer offers, so sellers fill yours first. "
+                + (f"Buying instantly would cost about {self.fmt(a.instant)} {B} - this saves "
+                   f"{self.fmt(a.extra)}." if ask else "Read the sellers' side too to compare with buying instantly."))
+        self.answer("Type this into Faustus", f"I want  {q} {item}\nI have  {a.order_base} {base}", sub, note)
+
+    def flip_view(self, item, base, I, B, ask, bid):
+        if not (ask and bid):
+            self.answer("Flip", "Needs both sides.", "", "Click the ⇄ arrows in Faustus once so both prices get read.")
             return
         n, k = self.lot.v, self.beat.v
         p = fc.plan(n, bid, ask, k)
-        self.o1.configure(text=f"I want  {n} {item}\nI have  {p.buy} {base}     ({self.fmt(p.buy / n)} each)")
-        self.o2.configure(text=f"I want  {p.sell} {base}\nI have  {n} {item}     ({self.fmt(p.sell / n)} each)")
-        spread = (ask - bid) / ask * 100
         gold = f"   ·   gold ≈ {self.last_gold * 2:,} a flip" if self.last_gold else ""
-        if p.profit > 0:
-            self.result.configure(text=f"Profit  +{p.profit} {B} a flip  ({p.profit / p.buy * 100:.1f}%){gold}", fg=GREEN)
-            self.hint.configure(text=f"Market gap {spread:.1f}%. If your order sits unfilled, someone has beaten it: "
-                                     f"look at the pair in Faustus again and this updates.")
-            self.cur = {"item": item, "base": base, "n": n, "buy": p.buy, "sell": p.sell, "profit": p.profit}
-        else:
+        if p.profit <= 0:
             best = fc.smallest_lot(bid, ask, k)
-            self.result.configure(text=f"No profit at {n} per flip ({p.profit} {B}){gold}", fg=RED)
+            self.answer("Flip", f"No profit at {n} per flip", "",
+                        f"Whole numbers eat the gap at this size.{gold}" if best else
+                        f"The gap is too thin to flip right now. Try another pair.", RED)
             if best:
-                self.hint.configure(text=f"Whole numbers eat the gap at this size. The smallest size that profits is {best}.")
-                self.use_lot.configure(text=f"Use {best} per flip")
-                self.use_lot.cmd = lambda: self.lot.set(best)
-                self.use_lot.pack(anchor="w", padx=12, pady=(0, 10))
-            else:
-                self.hint.configure(text=f"The gap ({spread:.1f}%) is too thin to flip right now. Try another pair.")
-        self.update_total()
+                self.show_fix(f"Use {best} per flip", lambda: self.lot.set(best))
+            return
+        self.answer("1  Buy order", f"I want  {n} {item}\nI have  {p.buy} {base}",
+                    f"Then when it fills:  I want {p.sell} {base}  /  I have {n} {item}",
+                    f"Profit +{p.profit} {B} a flip ({p.profit / p.buy * 100:.1f}%){gold}")
+        self.cur = {"item": item, "base": base, "n": n, "buy": p.buy, "sell": p.sell, "profit": p.profit}
 
     @staticmethod
     def fmt(x):
         if x is None:
             return "–"
-        return f"{x:,.0f}" if x >= 100 else (f"{x:,.2f}" if x >= 1 else f"{x:.4f}".rstrip("0"))
+        if x >= 100:
+            return f"{x:,.0f}"
+        return f"{x:,.2f}".rstrip("0").rstrip(".") if x >= 1 else f"{x:.4f}".rstrip("0")
 
     @staticmethod
     def age(r):
         if not r:
             return ""
         s = time.time() - r.at
-        return "(just now)" if s < 60 else f"({int(s // 60)} min ago)"
+        return "· just now" if s < 60 else f"· {int(s // 60)} min ago"
 
     # ---- flip log
     def log_flip(self):
-        if not getattr(self, "cur", None):
-            self.hint.configure(text="Nothing to log yet - this needs a profitable flip on screen.")
+        if not self.cur:
+            self.note.configure(text="Nothing to log yet - this needs a profitable flip on screen.")
             return
         self.flips.append({**self.cur, "t": time.time()})
         try:
@@ -469,14 +609,13 @@ class FlipApp:
         self.update_total()
 
     def update_total(self):
-        if not self.flips:
+        if not self.flips or self.cfg["mode"] != "flip":
             self.total.configure(text="")
             return
         tot = {}
         for f in self.flips:
             tot[f["base"]] = tot.get(f["base"], 0) + f["profit"]
-        bits = ", ".join(f"+{v} {fc.short(b)}" for b, v in tot.items())
-        self.total.configure(text=f"{len(self.flips)} flips logged: {bits}")
+        self.total.configure(text=f"{len(self.flips)} flips: " + ", ".join(f"+{v} {fc.short(b)}" for b, v in tot.items()))
 
     # ---- scanner
     def open_scanner(self):
@@ -580,7 +719,7 @@ class Scanner:
         if not sel:
             return
         m = self.markets[int(sel[0])]
-        self.app.focus = (m.item, m.base)
+        self.app.item, self.app.base, self.app.have_pair = m.item, m.base, True
         self.app.refresh()
         self.app.root.lift()
 

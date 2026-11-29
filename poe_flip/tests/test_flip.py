@@ -38,6 +38,21 @@ check(fc.smallest_lot(10, 10.01, 1, 50) == 0, "too thin")
 check(fc.base_of("Chaos Orb", "Vaal Orb", 1.5) == ("Vaal Orb", "Chaos Orb"), "chaos is the base")
 check(fc.base_of("Divine Orb", "Exalted Orb", 100) == ("Divine Orb", "Exalted Orb"), "cheaper is the base")
 
+check((r.want_qty, r.have_qty) == (66, 100), f"typed amounts {r}")
+
+# selling / buying advice: exalts priced in chaos, sellers ask 1.40, buyers pay 1.25
+a = fc.sell_advice(50, 1.25, 1.40)
+check((a.order_base, a.better, round(a.instant, 2), round(a.extra, 2)) == (69, True, 62.5, 6.5), f"sell advice {a}")
+check(fc.sell_advice(1, 1.25, 1.40).better is False, "1 exalt: no room, sell instantly")
+check(fc.sell_advice(50, None, 1.40).order_base == 69, "sell advice with sellers only")
+check(fc.sell_advice(50, 1.25, None) is None, "sell advice needs the sellers' price")
+b = fc.buy_advice(50, 1.25, 1.40)
+check((b.order_base, b.better, round(b.extra, 2)) == (63, True, 7.0), f"buy advice {b}")
+check(fc.min_qty_for_better("sell", 1.25, 1.40) == 8, f"min qty {fc.min_qty_for_better('sell', 1.25, 1.40)}")
+d = fc.sell_advice(1, 136, 142)
+check((d.order_base, round(d.extra)) == (141, 5), "divine sell")
+check(fc.faustus_ratio(69, 50) == "1.38 : 1" and fc.faustus_ratio(1, 141) == "1 : 141", "faustus ratio text")
+
 # book: two sides of a pair
 bk = fc.Book()
 now = time.time()
@@ -78,5 +93,7 @@ if "--ocr" in sys.argv:
         res, _ = eng(np.array(Image.open(HERE / "fixtures" / f"{name}.png").convert("RGB")))
         r = fc.parse_panel(fc.boxes_from_ocr(res))
         check(r and (r.want, r.have, round(r.price, 2), r.gold) == (w, h, price, gold), f"OCR {name}: {r}")
+        if name == "chaos_vaal":
+            check((r.want_qty, r.have_qty) == (66, 100), f"OCR typed amounts {r}")
 
 print(f"all {ok} checks passed")

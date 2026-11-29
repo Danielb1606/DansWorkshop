@@ -99,6 +99,8 @@ class Reading:
     price: float        # 1 "want" costs this many "have" (best order right now)
     gold: int = 0       # gold fee shown for the order being typed in
     at: float = 0.0
+    want_qty: int = 0   # amounts typed into Faustus (0 = not typed / not readable)
+    have_qty: int = 0
 
 
 def boxes_from_ocr(result) -> List[Box]:
@@ -155,6 +157,13 @@ def parse_panel(boxes: List[Box]) -> Optional[Reading]:
     have = clean_name(max(rights, key=lambda b: b.x1).text)
     if want == have:
         return None
+    # the amounts typed in sit between each name and the middle ratio
+    row_y = sum(b.cy for b in lefts + rights) / len(lefts + rights)
+    qty = [b for b in boxes if abs(b.cy - row_y) < h and re.fullmatch(r"\d{1,6}", b.text.strip())]
+    lq = [b for b in qty if a.cx - h * 12 < b.cx < a.cx - h * 2]
+    rq = [b for b in qty if a.cx + h * 2 < b.cx < a.cx + h * 12]
+    want_qty = int(lq[0].text.strip()) if lq else 0
+    have_qty = int(rq[0].text.strip()) if rq else 0
     # gold fee: a lone number in the middle, between the names row and PLACE ORDER
     names_y = max(b.y1 for b in lefts + rights)
     gold = 0
@@ -163,7 +172,7 @@ def parse_panel(boxes: List[Box]) -> Optional[Reading]:
         if b.y0 > names_y and b.y0 < names_y + h * 4 and abs(b.cx - a.cx) < h * 3 and re.fullmatch(r"\d{1,7}", t):
             gold = int(t)
             break
-    return Reading(want, have, right / left, gold, time.time())
+    return Reading(want, have, right / left, gold, time.time(), want_qty, have_qty)
 
 
 # ----------------------------------------------------------------------------- the flip maths
@@ -198,6 +207,57 @@ def smallest_lot(bid: float, ask: float, beat: int = 1, limit: int = 2000) -> in
         if plan(n, bid, ask, beat).profit >= 1:
             return n
     return 0
+
+
+@dataclass
+class Advice:
+    order_base: int         # base in your order (what you ask for when selling / offer when buying)
+    ratio: float            # base per item in your order
+    instant: float          # base you'd get (selling) / pay (buying) by taking the best order now
+    better: bool            # is posting the order better than doing it instantly?
+    extra: float            # how much better than instant, in base
+
+
+def sell_advice(q: int, bid: Optional[float], ask: Optional[float], undercut: int = 1) -> Optional[Advice]:
+    """Selling q items. ask = cheapest other seller (per item), bid = best buyer (per item).
+    The order undercuts the cheapest seller by `undercut` base so it fills first."""
+    if not ask or q < 1:
+        return None
+    total = math.ceil(q * ask - 1e-9) - undercut
+    inst = q * bid if bid else 0.0
+    if total < 1:
+        total = 1
+    better = (not bid) or total > inst + 1e-9
+    return Advice(total, total / q, inst, better, total - inst if bid else 0.0)
+
+
+def buy_advice(q: int, bid: Optional[float], ask: Optional[float], overbid: int = 1) -> Optional[Advice]:
+    """Buying q items: the order beats the best buyer by `overbid` base so sellers fill yours first."""
+    if not bid or q < 1:
+        return None
+    total = math.floor(q * bid + 1e-9) + overbid
+    inst = q * ask if ask else 0.0
+    better = (not ask) or total < inst - 1e-9
+    return Advice(total, total / q, inst, better, inst - total if ask else 0.0)
+
+
+def min_qty_for_better(kind: str, bid: float, ask: float, step: int = 1, limit: int = 5000) -> int:
+    """Smallest amount where an order beats trading instantly (whole numbers need room)."""
+    f = sell_advice if kind == "sell" else buy_advice
+    for q in range(1, limit + 1):
+        a = f(q, bid, ask, step)
+        if a and a.better and a.extra >= 1:
+            return q
+    return 0
+
+
+def faustus_ratio(want_amt: float, have_amt: float) -> str:
+    """How Faustus writes a ratio: smaller side as 1."""
+    if want_amt <= 0 or have_amt <= 0:
+        return "–"
+    if want_amt <= have_amt:
+        return f"1 : {have_amt / want_amt:.2f}".replace(".00", "")
+    return f"{want_amt / have_amt:.2f} : 1".replace(".00", "")
 
 
 class Book:

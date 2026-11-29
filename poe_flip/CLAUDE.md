@@ -32,6 +32,12 @@ Reading = screenshots of the game window + text recognition (RapidOCR, onnxrunti
 
 ## Decisions (from Dan)
 - Small overlay layout; scanner as a pop-out. Reads automatically every few seconds (not a hotkey).
+- Main use (1.1.0): pick what you're SELLING (or buying) and the amount; it reads both sides and gives the
+  exact order to type into Faustus + its ratio, compared with trading instantly. Modes: Sell (default), Buy, Flip.
+  Sell order = cheapest seller's price minus "beat by" (1 base) so it fills first; Buy = best buyer + 1.
+  If the gap is too small at that amount it says trade instantly and offers the smallest amount that's worth an order.
+- The pair follows what's open in Faustus (base = chaos, else the cheaper one); dropdowns + ⇄ to override.
+  An amount typed into Faustus for the traded currency becomes the amount (when readable - dim text, not always).
 
 ## Packaging
 RapidOCR loads its parts by name at runtime, so the build needs `--collect-all rapidocr_onnxruntime`
@@ -45,4 +51,6 @@ checks the built exe can read a screenshot, then publishes `PoEFlip.exe` as rele
 (make_latest false - the Workshop's self-update uses /releases/latest). Run `python poe_flip/tests/test_flip.py --ocr` first.
 
 ## History
+- 1.1.0 - Sell / Buy / Flip modes: choose the currency you're selling and get the recommended order and ratio;
+  ✓/✗ checklist of which side has been read; how-to-use steps on the first screen; reads typed amounts.
 - 1.0.0 - first version: live Faustus reading, buy/sell orders, smallest profitable size, flip log, scanner.
