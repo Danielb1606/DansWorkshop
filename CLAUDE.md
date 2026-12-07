@@ -47,6 +47,10 @@ opens, shows and updates them. Owner: GitHub `Danielb1606`. Repo: `Danielb1606/D
   `flip-v<version>` with asset `PoEFlip.exe`, never marked "latest". `tag_version()` strips the `flip-` prefix.
   No import source, so its Install button downloads the newest release straight into `apps\PoE Flip\`.
   (A stopgap HTML calculator from the same chat may sit in `apps\PoE Flip Calculator\`; it's not a tile.)
+- **PoE Logout** (`poe-logout`, kind `github-exe`): Dan's one-key instant logout for Path of Exile (Hardcore).
+  Source in THIS repo under `poe_logout/` (notes: `poe_logout/CLAUDE.md`), built by `.github/workflows/logout.yml`,
+  released as `logout-v<version>` with asset `PoELogout.exe`, never "latest". Installs from its releases like PoE Flip.
+  Will grow into Dan's PoE helper (more features to come).
 - Custom apps: "Add an app" copies the exe's folder into apps\ (kind `custom`, no updates).
 
 ## Behaviour decisions (from Dan)
@@ -79,6 +83,7 @@ Bump `__version__` in workshop/core.py and push to main. The workflow tests, bui
 Run `python tests/test_core.py` first.
 
 ## History
+- 1.5.0 - PoE Logout tile (red "PoE" power-button icon).
 - 1.4.0 - PoE Flip tile; github-exe apps without an import source install straight from their releases
   (Install button); release tags may carry a name prefix (flip-v1.0.0).
 - 1.0.0 - first version.

@@ -231,4 +231,14 @@ core.install_update(pf, info)
 check(pf.installed and pf.exe_path.stat().st_size == 3000, "flip installed fresh")
 check(not list(pf.dir.glob("*.workshop-*")), "no temp files left")
 
+# PoE Logout: shares the repo with the hub and PoE Flip; only its own asset counts
+rels = [{"tag_name": "logout-v1.0.0", "assets": [{"name": "PoELogout.exe", "size": 4000}]},
+        {"tag_name": "flip-v1.3.0", "assets": [{"name": "PoEFlip.exe", "size": 3000}]},
+        {"tag_name": "v1.5.0", "assets": [{"name": "DansWorkshop.zip", "size": 9}]}]
+pl = next(a for a in core.BUILTIN if a.id == "poe-logout")
+check(pl.kind == "github-exe" and pl.asset == "PoELogout.exe", "logout tile")
+check(core.match_release_by_size(rels, "PoELogout.exe", 4000) == "1.0.0", "logout version by size")
+check(core.tag_version("logout-v1.0.0") == "1.0.0", "logout tag version")
+check((core.ASSETS / pl.icon).is_file(), "logout icon file")
+
 print(f"all {ok} checks passed")

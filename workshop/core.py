@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 APP_NAME = "Dan's Workshop"
 EXE_NAME = "Dan's Workshop.exe"
 HUB_REPO = "Danielb1606/DansWorkshop"
@@ -224,6 +224,11 @@ BUILTIN = [
         id="poe-flip", name="PoE Flip", folder="PoE Flip", exe="PoEFlip.exe", kind="github-exe",
         repo="Danielb1606/DansWorkshop", asset="PoEFlip.exe", icon="app_poe-flip.png",
         colour="#2a3324", blurb="Reads Faustus and works out currency flips."),
+    AppDef(
+        # built from poe_logout/ in this repo; its releases are tagged logout-v<version> (never "latest")
+        id="poe-logout", name="PoE Logout", folder="PoE Logout", exe="PoELogout.exe", kind="github-exe",
+        repo="Danielb1606/DansWorkshop", asset="PoELogout.exe", icon="app_poe-logout.png",
+        colour="#3a2224", blurb="One key that logs you out of PoE instantly."),
 ]
 
 
