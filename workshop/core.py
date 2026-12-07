@@ -11,6 +11,7 @@ Layout on disk (everything lives in one portable folder):
 
 from __future__ import annotations
 
+import ctypes
 import fnmatch
 import hashlib
 import json
@@ -23,16 +24,18 @@ import sys
 import threading
 import time
 import urllib.request
+from ctypes import wintypes
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-__version__ = "1.6.0"
+__version__ = "1.6.1"
 APP_NAME = "Dan's Workshop"
 EXE_NAME = "Dan's Workshop.exe"
 HUB_REPO = "Danielb1606/DansWorkshop"
 HUB_ASSET = "DansWorkshop.zip"
 TASK_NAME = "Dan's Workshop"
+AUMID = "Danielb1606.DansWorkshop"      # taskbar ID shared by the window, the shortcut and its pin
 UA = {"User-Agent": "DansWorkshop"}
 IS_WIN = sys.platform == "win32"
 
@@ -1234,41 +1237,105 @@ def desktop_dir() -> Path:
     return home() / "Desktop"
 
 
-ICON_REV = 4          # bump when the Workshop's icon changes: shortcuts and Windows' icon cache get refreshed
+ICON_REV = 5          # bump to re-run the shortcut repair (icons, no-prompt route, taskbar ID) on next start
+# 5 (1.6.1): pins that opened the exe directly (-> Windows admin prompt) are switched to the task
 
 
 def pinned_shortcut() -> Path:
     return appdata() / "Microsoft" / "Internet Explorer" / "Quick Launch" / "User Pinned" / "TaskBar" / f"{APP_NAME}.lnk"
 
 
-def refresh_icons(exe: Path) -> None:
-    """Re-save the desktop and pinned taskbar shortcuts and ask Windows to reload
-    its icon cache, so a new icon shows instead of the old cached one."""
-    for lnk in (desktop_dir() / f"{APP_NAME}.lnk", pinned_shortcut()):
-        if lnk.exists():
-            make_shortcut(exe, lnk)
+def shortcut_folders() -> List[Path]:
+    """Where shortcuts to the Workshop can live: Desktop, taskbar pins, Start menu."""
+    return [desktop_dir(), pinned_shortcut().parent,
+            appdata() / "Microsoft" / "Internet Explorer" / "Quick Launch" / "User Pinned" / "StartMenu",
+            appdata() / "Microsoft" / "Windows" / "Start Menu" / "Programs"]
+
+
+def schtasks_exe() -> Path:
+    return Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "schtasks.exe"
+
+
+def _shortcut_script(exe: Path, extra: List[str]) -> subprocess.CompletedProcess:
+    return _run_hidden(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                        str(ASSETS / "shortcuts.ps1"), "-Exe", str(exe), "-Sched", str(schtasks_exe()),
+                        "-Task", TASK_NAME, "-Aumid", AUMID] + extra, timeout=60)
+
+
+def refresh_icons(exe: Path) -> str:
+    """Repair every shortcut/pin that opens the Workshop: send it through the no-prompt task (a pin that
+    opened the exe directly is what made Windows ask every time), give it the current icon and the
+    Workshop's taskbar ID, then ask Windows to reload its icon cache."""
+    out = ""
+    try:
+        r = _shortcut_script(exe, ["-Folders", "|".join(str(f) for f in shortcut_folders())])
+        out = (r.stdout or "") + (r.stderr or "")
+    except Exception as e:
+        out = str(e)
     try:
         _run_hidden(["ie4uinit.exe", "-show"], timeout=15)
     except Exception:
         pass
+    try:
+        (DATA_DIR / "shortcuts.log").write_text(out, "utf-8")
+    except OSError:
+        pass
+    return out
 
 
 def make_shortcut(exe: Path, lnk: Optional[Path] = None) -> Tuple[bool, str]:
     lnk = lnk or desktop_dir() / f"{APP_NAME}.lnk"
-    schtasks = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "schtasks.exe"
-    q = lambda s: "'" + str(s).replace("'", "''") + "'"
-    ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut(" + q(lnk) + ");"
-          f"$s.TargetPath={q(schtasks)};"
-          f"$s.Arguments={q('/run /tn ' + chr(34) + TASK_NAME + chr(34))};"
-          f"$s.IconLocation={q(str(exe) + ',0')};"
-          f"$s.WorkingDirectory={q(exe.parent)};"
-          "$s.WindowStyle=7;"
-          f"$s.Description={q('Open ' + APP_NAME)};"
-          "$s.Save()")
-    r = _run_hidden(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps])
+    r = _shortcut_script(exe, ["-Make", str(lnk)])
     if r.returncode != 0 or not lnk.exists():
-        return False, (r.stderr or "couldn't make the shortcut").strip()
+        return False, (r.stderr or r.stdout or "couldn't make the shortcut").strip()
     return True, str(lnk)
+
+
+class _PROPERTYKEY(ctypes.Structure):
+    _fields_ = [("Data1", ctypes.c_uint32), ("Data2", ctypes.c_uint16), ("Data3", ctypes.c_uint16),
+                ("Data4", ctypes.c_ubyte * 8), ("pid", ctypes.c_uint32)]
+
+
+class _PROPVARIANT(ctypes.Structure):
+    _fields_ = [("vt", ctypes.c_ushort), ("r1", ctypes.c_ushort), ("r2", ctypes.c_ushort), ("r3", ctypes.c_ushort),
+                ("p", ctypes.c_void_p), ("pad", ctypes.c_void_p)]
+
+
+def _guid_parts(g: str):
+    import uuid
+    u = uuid.UUID(g)
+    return u.fields[0], u.fields[1], u.fields[2], (ctypes.c_ubyte * 8)(*u.bytes[8:])
+
+
+def set_relaunch(root, exe: Path) -> None:
+    """Tell Windows that pinning the Workshop's window means the no-prompt task, not the exe
+    (pinning the running window used to make a pin that asked for admin every time)."""
+    if not IS_WIN:
+        return
+    try:
+        root.update_idletasks()
+        hwnd = int(root.wm_frame(), 16)
+        iid = (ctypes.c_ubyte * 16)(*__import__("uuid").UUID("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99").bytes_le)
+        store = ctypes.c_void_p()
+        if ctypes.windll.shell32.SHGetPropertyStoreForWindow(wintypes.HWND(hwnd), iid, ctypes.byref(store)) != 0:
+            return
+        vt = ctypes.cast(store, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        SetValue = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(_PROPERTYKEY),
+                                      ctypes.POINTER(_PROPVARIANT))(vt[6])
+        Release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vt[2])
+        fmt = "9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"
+        cmd = f'"{schtasks_exe()}" /run /tn "{TASK_NAME}"'
+        keep = []
+        # relaunch command, icon and name first, the ID last (Windows reads them when the ID is set)
+        for pid, val in ((2, cmd), (3, f"{exe},0"), (4, APP_NAME), (5, AUMID)):
+            buf = ctypes.create_unicode_buffer(val)
+            keep.append(buf)
+            pv = _PROPVARIANT(31, 0, 0, 0, ctypes.cast(buf, ctypes.c_void_p), None)
+            key = _PROPERTYKEY(*_guid_parts(fmt), pid)
+            SetValue(store, ctypes.byref(key), ctypes.byref(pv))
+        Release(store)
+    except Exception:
+        pass
 
 
 def task_ok(settings: dict, exe: Path) -> bool:

@@ -1546,7 +1546,13 @@ class Hub:
                 # first run, or the folder moved: make (or fix) the no-prompt shortcut
                 self.setup_admin()
             if self.settings.get("icon_rev") != core.ICON_REV:
-                threading.Thread(target=core.refresh_icons, args=(exe,), daemon=True).start()
+                def repair():
+                    out = core.refresh_icons(exe)
+                    if "opened the exe directly" in out:
+                        self.root.after(0, lambda: self.say(
+                            "Fixed a shortcut that opened the Workshop straight from its exe - that's what made "
+                            "Windows ask for admin. It now opens without asking.", "good", "shortcuts"))
+                threading.Thread(target=repair, daemon=True).start()
                 self.settings["icon_rev"] = core.ICON_REV
                 core.save_settings(self.settings)
 
@@ -1718,7 +1724,7 @@ def launch(args: List[str]) -> None:
         try:
             import ctypes
             ctypes.windll.shcore.SetProcessDpiAwareness(2)
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Danielb1606.DansWorkshop")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(core.AUMID)
         except Exception:
             pass
         if not core.single_instance():
@@ -1732,6 +1738,8 @@ def launch(args: List[str]) -> None:
     except tk.TclError:
         pass
     root.after(50, lambda: core.set_window_icon(root, core.ASSETS / "icon.ico"))
+    if getattr(sys, "frozen", False):
+        root.after(80, lambda: core.set_relaunch(root, Path(sys.executable)))
     scale = root.winfo_fpixels("1i") / 96
     w, h = round(1040 * scale), round(700 * scale)
     sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()

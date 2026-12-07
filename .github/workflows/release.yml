@@ -45,6 +45,29 @@ jobs:
         if: steps.ver.outputs.exists == 'false'
         run: python tests/test_core.py
 
+      - name: Check the shortcut maker/repair works on Windows
+        if: steps.ver.outputs.exists == 'false'
+        shell: powershell
+        run: |
+          $d = Join-Path $env:RUNNER_TEMP "lnk test"
+          New-Item -ItemType Directory -Force $d | Out-Null
+          $exe = Join-Path $d "Dan's Workshop.exe"
+          Set-Content -LiteralPath $exe "x"
+          $sched = "$env:SystemRoot\System32\schtasks.exe"
+          $ws = New-Object -ComObject WScript.Shell
+          $bad = $ws.CreateShortcut((Join-Path $d "pin.lnk")); $bad.TargetPath = $exe; $bad.Save()
+          $other = $ws.CreateShortcut((Join-Path $d "other.lnk")); $other.TargetPath = "$env:SystemRoot\notepad.exe"; $other.Save()
+          $out = & powershell -NoProfile -ExecutionPolicy Bypass -File assets/shortcuts.ps1 -Exe $exe -Sched $sched -Task "Dan's Workshop" -Aumid "Danielb1606.DansWorkshop" -Folders $d
+          $out
+          & powershell -NoProfile -ExecutionPolicy Bypass -File assets/shortcuts.ps1 -Exe $exe -Sched $sched -Task "Dan's Workshop" -Aumid "Danielb1606.DansWorkshop" -Make (Join-Path $d "new.lnk")
+          foreach ($n in "pin.lnk", "new.lnk") {
+            $l = $ws.CreateShortcut((Join-Path $d $n))
+            Write-Output "$n -> $($l.TargetPath) $($l.Arguments)"
+            if ($l.TargetPath -ne $sched -or $l.Arguments -ne '/run /tn "Dan''s Workshop"') { Write-Error "$n is wrong"; exit 1 }
+          }
+          if (($ws.CreateShortcut((Join-Path $d "other.lnk"))).TargetPath -notlike "*notepad.exe") { Write-Error "touched another shortcut"; exit 1 }
+          if (-not (($out -join "`n") -match "count: 1")) { Write-Error "repair count wrong"; exit 1 }
+
       - name: Build (one folder, runs as administrator)
         if: steps.ver.outputs.exists == 'false'
         run: >

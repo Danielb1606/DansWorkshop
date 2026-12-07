@@ -64,6 +64,13 @@ opens, shows and updates them. Owner: GitHub `Danielb1606`. Repo: `Danielb1606/D
 - Everything runs as administrator. A scheduled task (`Dan's Workshop`, RunLevel Highest, Priority 4) +
   Desktop shortcut (`schtasks /run`) skip the UAC prompt; set up automatically on first elevated run and
   re-done if the folder moves (settings.task_path).
+- No-prompt shortcuts (1.6.1): `assets/shortcuts.ps1` (C# via Add-Type: IShellLink + IPropertyStore) makes the
+  Desktop shortcut and REPAIRS every .lnk in Desktop / taskbar pins / Start menu that opens the Workshop -
+  directly (that's what caused the UAC prompt: Dan pinned the running window, which pinned the exe) or via the
+  task - so it runs `schtasks /run /tn "Dan's Workshop"` and carries the taskbar ID `core.AUMID`. The window
+  gets the same ID plus RelaunchCommand/Icon/DisplayName (`set_relaunch`), so pinning the running window pins
+  the task and window + pin share ONE taskbar button. Repair runs when `ICON_REV` changes (now 5); output in
+  workshop_data\shortcuts.log. The build tests the script on Windows before releasing.
 - "Check for updates" button checks every app + the hub. Hub self-update: zip download + extract to
   workshop_data\update\new, then that NEW exe is started with `--install-update <old pid> <base>`: it waits for
   the old one to exit, swaps exe + _internal (keeps .old), starts the Workshop with `--updated`, and rolls back
@@ -87,6 +94,7 @@ Bump `__version__` in workshop/core.py and push to main. The workflow tests, bui
 Run `python tests/test_core.py` first.
 
 ## History
+- 1.6.1 - fixes the admin prompt from a taskbar pin that opened the exe; pins of the window now use the no-prompt task.
 - 1.6.0 - messages float over the tiles instead of squeezing them; done messages fade; one message per app.
 - 1.5.1 - PoE Logout tile description mentions the pause key.
 - 1.5.0 - PoE Logout tile (red "PoE" power-button icon).
