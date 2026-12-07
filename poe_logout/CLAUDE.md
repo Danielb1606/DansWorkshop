@@ -35,9 +35,9 @@ can't send a second Esc for that.
 - Logout key: passes through to the game; only while PoE is in front (setting `only_in_front`, default on).
 - Pause key (Dan's choices): sends one Esc via SendInput (scan code 0x01) and is SWALLOWED - but only while PoE
   is the window in front (elsewhere it behaves normally). Unpausing = press it again (option 1 of 3; Dan chose
-  it over "pause only" and screen-reading). Double-press protection: `Gate` - a press only goes through if the
-  key has been quiet for `pause_lockout` s (default 2, cycles 1/1.5/2/3/5); EVERY press restarts the quiet
-  time, so mashing keeps you paused. Logout and pause have no lockout between them (Dan's choice).
+  it over "pause only" and screen-reading). Double-press protection: `Gate` - after a press goes through, presses
+  are ignored for `pause_lockout` s (default 2, cycles 1/1.5/2/3/5) counted from THAT press. Ignored presses
+  never restart or extend it (Dan's rule, 1.2.1 - 1.1/1.2 restarted it on every press). Logout and pause have no lockout between them (Dan's choice).
 - Needs administrator (SetTcpEntry error 5/317 otherwise). The Workshop launches everything elevated; on its
   own the exe asks for UAC. A red banner shows when it isn't elevated.
 - Settings next to the exe in `poe_logout_data/settings.json` (logout_keys, pause_keys, pause_lockout, armed,
@@ -61,6 +61,7 @@ builds, runs the self-test, then publishes `PoELogout.exe` as release `logout-v<
 Run `python poe_logout/tests/test_logout.py` first.
 
 ## History
+- 1.2.1 - lockout runs exactly from the pause press; presses during it no longer extend it.
 - 1.2.0 - several keys per action (e.g. wheel up + wheel down both pause), shared double-press protection.
 - 1.1.0 - pause key (one Esc, swallowed, 2 s double-press protection); mouse buttons and wheel can be bound;
   own Windows hooks instead of the keyboard library; shows PoE 1 / PoE 2.

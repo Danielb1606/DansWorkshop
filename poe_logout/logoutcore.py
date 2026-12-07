@@ -5,8 +5,8 @@ DELETE_TCB). Resetting every connection the Path of Exile client has open drops 
 login screen at once - the Lutbot method. One keypress = one action.
 
 Pause: a key (or mouse button / wheel) of your choice sends ONE Esc to the game - a 1:1
-remap. After it fires, further presses are ignored until the key has been left alone for
-the lockout time (default 2 s), so a panicked double-press can't unpause you.
+remap. After it fires, further presses are ignored for the lockout time (default 2 s) from
+that press, so a panicked double-press can't unpause you.
 """
 import copy
 import socket
@@ -226,18 +226,20 @@ def binding_label(b: Optional[Dict]) -> str:
 
 
 class Gate:
-    """Pause-key lockout: a press goes through only if the key has been quiet for `seconds`.
-    Every press (even an ignored one) restarts the quiet time, so mashing it in a panic
-    keeps you paused; a calm press 2 s later unpauses."""
+    """Pause-key lockout: after a press goes through, every press for the next `seconds` is ignored.
+    The lockout runs from the press that went through and is NOT restarted by ignored presses
+    (Dan's rule): pause at 0 s with 3 s set -> presses until 3.0 s are ignored, the first press
+    from 3.0 s on goes through."""
 
     def __init__(self, seconds: float = 2.0):
         self.seconds = float(seconds)
-        self.last: Optional[float] = None
+        self.last: Optional[float] = None       # time of the last press that went through
 
     def press(self, now: float) -> bool:
-        ok = self.last is None or now - self.last >= self.seconds
+        if self.last is not None and now - self.last < self.seconds:
+            return False
         self.last = now
-        return ok
+        return True
 
     def reset(self) -> None:
         self.last = None

@@ -77,14 +77,15 @@ check(lc.binding_label(q) == "Ctrl+Alt+Q", "combo label")
 check(lc.binding_label(x1).startswith("Mouse 4"), "mouse label")
 check(lc.binding_label(lc.make_binding("key", 0x70, [])) == "F1" and lc.binding_label(None) == "not set", "f1 / unset")
 
-# double-press protection
-g = lc.Gate(2.0)
+# double-press protection: lockout counts from the press that went through, never restarted
+g = lc.Gate(3.0)
 check(g.press(10.0), "first press pauses")
-check(not g.press(10.3) and not g.press(11.0), "panic presses ignored")
-check(not g.press(12.5), "still mashing within 2 s of the last press -> ignored")
-check(g.press(14.6), "calm press 2 s later unpauses")
+check(not g.press(11.5), "press 1.5 s in is ignored")
+check(not g.press(12.9), "still inside the 3 s")
+check(g.press(13.0), "exactly 3 s after the pause goes through (not pushed back by the 11.5 s press)")
+check(not g.press(13.4), "new lockout from 13.0")
 g.reset()
-check(g.press(14.7), "reset")
+check(g.press(13.5), "reset")
 check(lc.next_lockout(2.0) == 3.0 and lc.next_lockout(5.0) == 1.0, "lockout cycle")
 
 # lists of keys

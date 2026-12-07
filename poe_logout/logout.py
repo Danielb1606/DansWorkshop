@@ -4,8 +4,8 @@ Two keys of your choice (keyboard keys, mouse side/middle buttons or the wheel):
 - Logout: resets every connection the game has open, so the server drops you to the login
   screen at once (the Lutbot method).
 - Pause: sends ONE Esc to the game (a 1:1 remap) and is swallowed so the game doesn't also see
-  it. After it fires it stays quiet until it's been left alone for 2 s, so a panicked
-  double-press can't unpause you.
+  it. After it fires, presses are ignored for the next 2 s (from that press, never extended),
+  so a panicked double-press can't unpause you.
 One keypress = one action: it never clicks, types more than that one Esc, reads your life or
 triggers by itself. Needs administrator (it gets it automatically from Dan's Workshop).
 """
@@ -23,7 +23,7 @@ from pathlib import Path
 
 import logoutcore as lc
 
-__version__ = "1.2.0"
+__version__ = "1.2.1"
 APP = "PoE Logout"
 IS_WIN = sys.platform == "win32"
 BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -397,7 +397,7 @@ class LogoutApp:
 
         lock = tk.Frame(wrap, bg=BG)
         lock.pack(fill="x", pady=(6, 0))
-        tk.Label(lock, text="Double-press protection: pause key stays quiet for", font=FS, fg=MUTED,
+        tk.Label(lock, text="Double-press protection: after a pause, ignore the pause key for", font=FS, fg=MUTED,
                  bg=BG).pack(side="left")
         self.lock_btn = self.button(lock, "", self.cycle_lockout)
         self.lock_btn.configure(font=FS, padx=8, pady=1)
