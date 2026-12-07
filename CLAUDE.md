@@ -69,6 +69,10 @@ opens, shows and updates them. Owner: GitHub `Danielb1606`. Repo: `Danielb1606/D
   the old one to exit, swaps exe + _internal (keeps .old), starts the Workshop with `--updated`, and rolls back
   if it doesn't write `update\started.flag` in 45 s. (1.0-1.3.1 used a swap.cmd whose wait loop failed when
   detached - updates from those versions never installed; Dan had to extract 1.3.2 by hand once.)
+- Messages (1.6.0, Dan picked "option C"): banners FLOAT over the top-right of the tiles (placed on the scroll
+  area, 64% wide, max 4) so the tiles never shrink; nothing is packed above the grid. `say(text, tone, key)`:
+  a newer message with the same key (app id / "check" / "hub") replaces the older; tone "good" ("done")
+  fades after 6-15 s; "ready to install", progress and errors stay until closed or replaced.
 - "Request a change" (card menu) copies a brief pointing at the app's repo CLAUDE.md and opens claude.ai.
 - Lightweight: no background work except a 3 s process check; nothing runs when idle.
 
@@ -83,6 +87,7 @@ Bump `__version__` in workshop/core.py and push to main. The workflow tests, bui
 Run `python tests/test_core.py` first.
 
 ## History
+- 1.6.0 - messages float over the tiles instead of squeezing them; done messages fade; one message per app.
 - 1.5.1 - PoE Logout tile description mentions the pause key.
 - 1.5.0 - PoE Logout tile (red "PoE" power-button icon).
 - 1.4.0 - PoE Flip tile; github-exe apps without an import source install straight from their releases

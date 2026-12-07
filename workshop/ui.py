@@ -340,7 +340,7 @@ class Hub:
         self.cards: Dict[str, Card] = {}
         self.art_cache: Dict[tuple, tk.PhotoImage] = {}
         self.banners: List[tk.Widget] = []
-        self.messages: List[tuple] = []         # (text, tone) shown on the library
+        self.messages: List[tuple] = []         # (text, tone, key) floating over the library tiles
         self.page = "library"
         self.layout_key = None
         self.search = tk.StringVar()
@@ -349,7 +349,8 @@ class Hub:
         self.capture_seen: Dict[str, tuple] = {}
         self._icons: Dict[str, tuple] = {}
         if startup_msg:
-            self.messages.append((startup_msg, "good"))
+            self.messages.append((startup_msg, "good", "hub"))
+            root.after(8000, lambda: self._fade(startup_msg))
 
         root.title(core.APP_NAME)
         root.configure(bg=BG)
@@ -527,11 +528,11 @@ class Hub:
         self._paint_sort()
         sort.bind("<Button-1>", lambda e: self._sort_menu(e))
 
-        self.banner_box = tk.Frame(self.body, bg=BG)
-        self.banner_box.pack(fill="x", padx=22)
-        self.paint_banners()
         self.scroll = ScrollFrame(self.body)
         self.scroll.pack(fill="both", expand=True, padx=(22, 8), pady=(14, 10))
+        # messages float over the top-right of the tiles so the tiles never shrink (Dan's pick, 1.6.0)
+        self.banner_box = tk.Frame(self.body, bg=BG)
+        self.paint_banners()
         self.grid = self.scroll.inner
         self.scroll.bind("<Configure>", lambda e: self.root.after(60, self.fill_grid), add="+")
         self.root.after(30, self.fill_grid)
@@ -782,20 +783,37 @@ class Hub:
             items.append((f"{app.name} v{info.version} is ready to install.",
                           [("What's new", lambda: self.show("updates")), ("Update", lambda a=app: self.update_app(a))],
                           "accent", True))
-        for text, tone in self.messages:
+        for text, tone, key in self.messages:
             items.append((text, [], tone, True))
+        items = items[-4:]
         for text, actions, tone, closable in items:
             b = Banner(self.banner_box, text, actions, tone, closable,
-                       on_close=(lambda t=text: self._drop_msg(t)))
-            b.pack(fill="x", pady=(12, 0))
+                       on_close=(lambda t=text: (self._drop_msg(t), self.paint_banners())))
+            b.pack(fill="x", pady=(0, 6))
+        if items and getattr(self, "scroll", None) and self.scroll.winfo_exists():
+            self.banner_box.place(in_=self.scroll, relx=1.0, x=-(ScrollFrame.BAR_W + 14), y=4, anchor="ne",
+                                  relwidth=0.64)
+            self.banner_box.lift()
+        else:
+            self.banner_box.place_forget()
 
     def _drop_msg(self, text):
         self.messages = [m for m in self.messages if m[0] != text]
 
-    def say(self, text, tone="good"):
-        self.messages = [m for m in self.messages if m[0] != text] + [(text, tone)]
-        self.messages = self.messages[-3:]
+    def say(self, text, tone="good", key=None):
+        """Show a message over the tiles. A newer message with the same key (e.g. an app's id) replaces
+        the older one; 'done' messages (tone good) fade by themselves, the rest stay until closed/replaced."""
+        self.messages = [m for m in self.messages if m[0] != text and (key is None or m[2] != key)]
+        self.messages = (self.messages + [(text, tone, key)])[-3:]
+        if tone == "good":
+            secs = max(6, min(15, len(text) // 12))
+            self.root.after(secs * 1000, lambda t=text: self._fade(t))
         self.paint_banners()
+
+    def _fade(self, text):
+        if any(m[0] == text for m in self.messages):
+            self._drop_msg(text)
+            self.paint_banners()
 
     def _paint_checked(self):
         if not getattr(self, "checked_lbl", None) or not self.checked_lbl.winfo_exists():
@@ -1093,9 +1111,9 @@ class Hub:
             n = len(self.updates_ready()) + (1 if (self.checker.results.get("hub") and
                                                    core.newer(self.checker.results["hub"].version, core.__version__)) else 0)
             if self.checker.errors and not n:
-                self.say("Couldn't reach GitHub to check for updates. Check your internet and try again.", "bad")
+                self.say("Couldn't reach GitHub to check for updates. Check your internet and try again.", "bad", "check")
             elif not n:
-                self.say("Everything is up to date.", "good")
+                self.say("Everything is up to date.", "good", "check")
         self._paint_checked()
         if self.page == "updates":
             self.show("updates")
@@ -1112,7 +1130,7 @@ class Hub:
             messagebox.showinfo(core.APP_NAME, f"Close {app.name} first, then press Update again.", parent=self.root)
             return
         self.busy[app.id] = "Installing…" if fresh else "Updating…"
-        self.say(f"{'Installing' if fresh else 'Updating'} {app.name}…", "accent")
+        self.say(f"{'Installing' if fresh else 'Updating'} {app.name}…", "accent", app.id)
 
         def work():
             nonlocal info
@@ -1139,7 +1157,7 @@ class Hub:
         self.busy.pop(app.id, None)
         self._drop_msg(f"{'Installing' if fresh else 'Updating'} {app.name}…")
         if err:
-            self.say(f"{app.name} didn't {'install' if fresh else 'update'}: {err}", "bad")
+            self.say(f"{app.name} didn't {'install' if fresh else 'update'}: {err}", "bad", app.id)
         else:
             st = core.app_state(self.state, app.id)
             st["version"] = info.version
@@ -1150,7 +1168,7 @@ class Hub:
             st["seen_version"] = info.version
             core.save_state(self.state)
             core.log_activity(app.name, f"installed v{info.version}" if fresh else f"updated to v{info.version}")
-            self.say(f"{app.name} v{info.version} is installed." if fresh else f"{app.name} is now on v{info.version}.", "good")
+            self.say(f"{app.name} v{info.version} is installed." if fresh else f"{app.name} is now on v{info.version}.", "good", app.id)
         if self.page == "updates":
             self.show("updates")
         else:
@@ -1166,13 +1184,13 @@ class Hub:
             messagebox.showinfo(core.APP_NAME, "Updates only install in the packaged app.", parent=self.root)
             return
         self.busy["hub"] = "Downloading…"
-        self.say("Downloading the new Dan's Workshop… it restarts by itself when ready.", "accent")
+        self.say("Downloading the new Dan's Workshop… it restarts by itself when ready.", "accent", "hub")
 
         def work():
             try:
                 core.start_hub_update(info)
             except Exception as e:
-                self.root.after(0, lambda: (self.busy.pop("hub", None), self.say(f"The update didn't download: {e}", "bad")))
+                self.root.after(0, lambda: (self.busy.pop("hub", None), self.say(f"The update didn't download: {e}", "bad", "hub")))
                 return
             self.root.after(0, self.root.destroy)
 
