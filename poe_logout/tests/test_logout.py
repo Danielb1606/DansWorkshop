@@ -41,17 +41,66 @@ conns = [lc.Conn(7, "ESTABLISHED", ("10.0.0.2", 1), ("1.1.1.1", 6112)),
 picked = lc.pick(conns, {7, 8})
 check([c.laddr[1] for c in picked] == [1, 5], "pick game connections only")
 
-# hotkeys
-check(lc.clean_hotkey(" Ctrl+Q ") == "ctrl+q", "clean hotkey")
-check(lc.clean_hotkey("esc") == "" and lc.clean_hotkey("") == "" and lc.clean_hotkey(None) == "", "bad keys")
-check(lc.hotkey_label("`") == "` (backtick)", "backtick label")
-check(lc.hotkey_label("ctrl+q") == "Ctrl+Q" or lc.hotkey_label("ctrl+q") == "CTRL+Q", "combo label")
-check(lc.hotkey_label("f1") == "F1", "f-key label")
+# which game
+check(lc.game_name([r"C:\Program Files (x86)\Grinding Gear Games\Path of Exile 2\PathOfExile.exe"]) == "Path of Exile 2", "poe2 standalone")
+check(lc.game_name([r"D:\Steam\steamapps\common\Path of Exile 2\PathOfExileSteam.exe"]) == "Path of Exile 2", "poe2 steam")
+check(lc.game_name([r"C:\Program Files (x86)\Grinding Gear Games\Path of Exile\PathOfExile.exe"]) == "Path of Exile", "poe1")
+check(lc.game_name([]) == "", "no game")
+check(lc.game_name(["x/Path of Exile/a.exe", "y/Path of Exile 2/b.exe"]) == "Path of Exile and Path of Exile 2", "both")
 
-# settings
-s = lc.merge_settings({"hotkey": "esc", "beep": "yes", "armed": False, "junk": 1})
-check(s["hotkey"] == "`" and s["beep"] is True and s["armed"] is False and "junk" not in s, "settings merge")
-check(lc.merge_settings(None) == lc.DEFAULTS, "defaults")
+# mouse messages
+check(lc.mouse_input(0x20B, 1 << 16) == ("x1", True) and lc.mouse_input(0x20C, 2 << 16) == ("x2", False), "side buttons")
+check(lc.mouse_input(0x20A, 120 << 16) == ("wheel_up", True), "wheel up")
+check(lc.mouse_input(0x20A, (0x10000 - 120) << 16) == ("wheel_down", True), "wheel down")
+check(lc.mouse_input(0x20E, 120 << 16) == ("wheel_right", True), "tilt")
+check(lc.mouse_input(0x207, 0) == ("middle", True) and lc.mouse_input(0x201, 0) == ("left", True), "buttons")
+check(lc.mouse_input(0x200, 0) is None and lc.mouse_input(0x20A, 0) is None, "moves / zero wheel")
+
+# bindings
+x1 = lc.make_binding("mouse", "x1", [])
+wheel = lc.make_binding("mouse", "wheel_down", ["shift"])
+q = lc.make_binding("key", 0x51, ["alt", "ctrl", "bogus"])
+check(q["mods"] == ["ctrl", "alt"], "mods ordered + cleaned")
+check(lc.binding_problem(x1) == "" and lc.binding_problem(wheel) == "" and lc.binding_problem(q) == "", "good bindings")
+check(lc.binding_problem(lc.make_binding("mouse", "left", [])) != "", "no left click")
+check(lc.binding_problem(lc.make_binding("mouse", "right", [])) != "", "no right click")
+check(lc.binding_problem(lc.make_binding("key", 0x1B, [])) != "", "no esc")
+check(lc.binding_problem(lc.make_binding("key", 0xA0, [])) != "", "no bare shift")
+check(lc.binding_problem(None) != "", "none")
+check(lc.matches(x1, "mouse", "x1", set()) and lc.matches(x1, "mouse", "x1", {"shift"}), "no-mod binding ignores held shift")
+check(not lc.matches(x1, "mouse", "x2", set()) and not lc.matches(x1, "key", "x1", set()), "other inputs")
+check(lc.matches(wheel, "mouse", "wheel_down", {"shift"}) and not lc.matches(wheel, "mouse", "wheel_down", set()), "mod needed")
+check(not lc.matches(None, "key", 0x51, set()), "unset never matches")
+check(lc.same_input(q, lc.make_binding("key", 0x51, [])) and not lc.same_input(q, x1), "same input")
+check(lc.binding_label(lc.LOGOUT_DEFAULT) == "` (backtick)", "backtick label")
+check(lc.binding_label(q) == "Ctrl+Alt+Q", "combo label")
+check(lc.binding_label(x1).startswith("Mouse 4"), "mouse label")
+check(lc.binding_label(lc.make_binding("key", 0x70, [])) == "F1" and lc.binding_label(None) == "not set", "f1 / unset")
+
+# double-press protection
+g = lc.Gate(2.0)
+check(g.press(10.0), "first press pauses")
+check(not g.press(10.3) and not g.press(11.0), "panic presses ignored")
+check(not g.press(12.5), "still mashing within 2 s of the last press -> ignored")
+check(g.press(14.6), "calm press 2 s later unpauses")
+g.reset()
+check(g.press(14.7), "reset")
+check(lc.next_lockout(2.0) == 3.0 and lc.next_lockout(5.0) == 1.0, "lockout cycle")
+
+# settings (including v1.0's text hotkey)
+s = lc.merge_settings({"hotkey": "f2", "beep": "yes", "armed": False, "junk": 1})
+check(s["logout_key"] == {"dev": "key", "vk": 0x71, "mods": []} and s["beep"] is True and s["armed"] is False
+      and "junk" not in s and s["pause_key"] is None, "settings merge + v1.0 hotkey")
+check(lc.merge_settings({"hotkey": "`"})["logout_key"] == lc.LOGOUT_DEFAULT, "v1.0 backtick")
+check(lc.merge_settings({"hotkey": "ctrl+q"})["logout_key"] == {"dev": "key", "vk": 0x51, "mods": ["ctrl"]}, "v1.0 combo")
+check(lc.merge_settings({"hotkey": "esc"})["logout_key"] == lc.LOGOUT_DEFAULT, "v1.0 bad key")
+s = lc.merge_settings({"pause_key": x1, "pause_lockout": 3})
+check(s["pause_key"] == x1 and s["pause_lockout"] == 3.0, "pause saved")
+check(lc.merge_settings({"pause_key": lc.LOGOUT_DEFAULT})["pause_key"] is None, "pause can't equal logout")
+check(lc.merge_settings({"pause_key": {"dev": "mouse", "btn": "left"}})["pause_key"] is None, "bad pause dropped")
+check(lc.merge_settings({"pause_lockout": 99})["pause_lockout"] == 2.0, "silly lockout")
+d = lc.merge_settings(None)
+check(d == lc.DEFAULTS and d["logout_key"] is not lc.DEFAULTS["logout_key"], "defaults (copied)")
 
 # messages
 check("isn't connected" in lc.result_text(0, 0, 1), "nothing to cut")

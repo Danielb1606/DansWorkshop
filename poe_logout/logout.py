@@ -1,9 +1,13 @@
-"""PoE Logout - one key that drops you out of Path of Exile instantly (Hardcore insurance).
+"""PoE Logout - Hardcore insurance for Path of Exile 1 and 2.
 
-Press the hotkey and every connection the Path of Exile client has open is reset, so the
-server logs you out straight away (the Lutbot method). One keypress = one action: it never
-clicks, types, reads your life or sends anything to the game. Needs administrator, which
-it gets automatically when opened from Dan's Workshop.
+Two keys of your choice (keyboard keys, mouse side/middle buttons or the wheel):
+- Logout: resets every connection the game has open, so the server drops you to the login
+  screen at once (the Lutbot method).
+- Pause: sends ONE Esc to the game (a 1:1 remap) and is swallowed so the game doesn't also see
+  it. After it fires it stays quiet until it's been left alone for 2 s, so a panicked
+  double-press can't unpause you.
+One keypress = one action: it never clicks, types more than that one Esc, reads your life or
+triggers by itself. Needs administrator (it gets it automatically from Dan's Workshop).
 """
 import ctypes
 import json
@@ -19,7 +23,7 @@ from pathlib import Path
 
 import logoutcore as lc
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 APP = "PoE Logout"
 IS_WIN = sys.platform == "win32"
 BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -65,18 +69,62 @@ def log_error(where: str) -> None:
 
 # ----------------------------------------------------------------------------- Windows bits
 
+LRESULT = ctypes.c_ssize_t
+ULONG_PTR = ctypes.c_size_t
+
+
 class MIB_TCPROW(ctypes.Structure):
     _fields_ = [("dwState", wintypes.DWORD), ("dwLocalAddr", wintypes.DWORD), ("dwLocalPort", wintypes.DWORD),
                 ("dwRemoteAddr", wintypes.DWORD), ("dwRemotePort", wintypes.DWORD)]
 
 
+class KBDLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [("vkCode", wintypes.DWORD), ("scanCode", wintypes.DWORD), ("flags", wintypes.DWORD),
+                ("time", wintypes.DWORD), ("dwExtraInfo", ULONG_PTR)]
+
+
+class MSLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [("pt", wintypes.POINT), ("mouseData", wintypes.DWORD), ("flags", wintypes.DWORD),
+                ("time", wintypes.DWORD), ("dwExtraInfo", ULONG_PTR)]
+
+
+class KEYBDINPUT(ctypes.Structure):
+    _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD), ("dwExtraInfo", ULONG_PTR)]
+
+
+class MOUSEINPUT(ctypes.Structure):
+    _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
+                ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD), ("dwExtraInfo", ULONG_PTR)]
+
+
+class _INPUTUNION(ctypes.Union):
+    _fields_ = [("ki", KEYBDINPUT), ("mi", MOUSEINPUT)]
+
+
+class INPUT(ctypes.Structure):
+    _fields_ = [("type", wintypes.DWORD), ("u", _INPUTUNION)]
+
+
+HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM) if IS_WIN else None
+OUR_TAG = 0x504F454C  # "POEL" in dwExtraInfo: marks the Esc we send so the hook ignores it
+
 if IS_WIN:
     _u32 = ctypes.windll.user32
+    _k32 = ctypes.windll.kernel32
     _iphlp = ctypes.windll.iphlpapi
     _iphlp.SetTcpEntry.argtypes = [ctypes.POINTER(MIB_TCPROW)]
     _iphlp.SetTcpEntry.restype = wintypes.DWORD
     _u32.GetForegroundWindow.restype = wintypes.HWND
     _u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    _u32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD]
+    _u32.SetWindowsHookExW.restype = wintypes.HHOOK
+    _u32.CallNextHookEx.argtypes = [wintypes.HHOOK, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
+    _u32.CallNextHookEx.restype = LRESULT
+    _u32.UnhookWindowsHookEx.argtypes = [wintypes.HHOOK]
+    _u32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
+    _u32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    _k32.GetModuleHandleW.restype = wintypes.HMODULE
 
 
 def is_admin() -> bool:
@@ -94,13 +142,14 @@ def foreground_pid() -> int:
     return int(pid.value)
 
 
-def find_poe_pids() -> set:
+def find_poe():
+    """{pid: exe path} of running Path of Exile 1/2 clients."""
     import psutil
-    pids = set()
-    for p in psutil.process_iter(["name"]):
+    out = {}
+    for p in psutil.process_iter(["name", "exe"]):
         if lc.is_poe_process(p.info.get("name")):
-            pids.add(p.pid)
-    return pids
+            out[p.pid] = p.info.get("exe") or ""
+    return out
 
 
 def game_connections(pids: set):
@@ -124,6 +173,15 @@ def cut_connections(pids: set):
         else:
             code = rc
     return cut, len(conns), (time.perf_counter() - t0) * 1000, code
+
+
+def send_esc() -> None:
+    """One Esc press (down + up), as a hardware scan code so games see it."""
+    ins = (INPUT * 2)()
+    for i, flags in enumerate((0x0008, 0x0008 | 0x0002)):          # SCANCODE, SCANCODE|KEYUP
+        ins[i].type = 1
+        ins[i].u.ki = KEYBDINPUT(0, 0x01, flags, 0, OUR_TAG)
+    _u32.SendInput(2, ins, ctypes.sizeof(INPUT))
 
 
 def set_window_icon(root, ico: Path) -> None:
@@ -160,16 +218,133 @@ def beep() -> None:
         pass
 
 
+# ----------------------------------------------------------------------------- the hooks
+
+class Hooks(threading.Thread):
+    """Low-level keyboard + mouse hooks on their own thread.
+
+    The callbacks must be quick (Windows drops slow hooks), so they only decide whether to
+    swallow the input and hand the real work (cutting connections, sending Esc) to the
+    worker queue. Our own Esc is tagged and ignored."""
+
+    def __init__(self, app):
+        super().__init__(daemon=True)
+        self.app = app
+        self.tid = 0
+        self.mods = set()          # Ctrl/Shift/Alt currently held
+        self.held = set()          # (dev, code) of our keys currently down -> ignore auto-repeat
+        self.swallow_up = set()    # (dev, code) whose release must be swallowed too
+        self.ok = False
+        self._kb = HOOKPROC(self._on_key)
+        self._ms = HOOKPROC(self._on_mouse)
+
+    def run(self):
+        self.tid = _k32.GetCurrentThreadId()
+        hmod = _k32.GetModuleHandleW(None)
+        hk = _u32.SetWindowsHookExW(13, self._kb, hmod, 0)      # WH_KEYBOARD_LL
+        hm = _u32.SetWindowsHookExW(14, self._ms, hmod, 0)      # WH_MOUSE_LL
+        self.ok = bool(hk and hm)
+        msg = wintypes.MSG()
+        while _u32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            pass
+        for h in (hk, hm):
+            if h:
+                _u32.UnhookWindowsHookEx(h)
+
+    def stop(self):
+        if self.tid:
+            _u32.PostThreadMessageW(self.tid, 0x0012, 0, 0)     # WM_QUIT
+
+    # -- Windows calls these
+    def _on_key(self, n, wp, lp):
+        try:
+            if n == 0:
+                k = ctypes.cast(lp, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+                if not (k.flags & 0x10) and k.dwExtraInfo != OUR_TAG:        # not injected
+                    down = wp in (0x100, 0x104)
+                    mod = lc.MOD_VKS.get(k.vkCode)
+                    if mod:
+                        (self.mods.add if down else self.mods.discard)(mod)
+                    elif self.handle("key", int(k.vkCode), down):
+                        return 1
+        except Exception:
+            log_error("key hook")
+        return _u32.CallNextHookEx(None, n, wp, lp)
+
+    def _on_mouse(self, n, wp, lp):
+        try:
+            if n == 0 and wp != 0x200:                                          # skip moves fast
+                m = ctypes.cast(lp, ctypes.POINTER(MSLLHOOKSTRUCT)).contents
+                if not (m.flags & 0x01):                                        # not injected
+                    ev = lc.mouse_input(int(wp), int(m.mouseData))
+                    if ev and self.handle("mouse", ev[0], ev[1]):
+                        return 1
+        except Exception:
+            log_error("mouse hook")
+        return _u32.CallNextHookEx(None, n, wp, lp)
+
+    # -- decide: True = swallow
+    def handle(self, dev, code, down) -> bool:
+        a = self.app
+        ident = (dev, code)
+        if not down:
+            self.held.discard(ident)
+            if ident in self.swallow_up:
+                self.swallow_up.discard(ident)
+                return True
+            return False
+
+        if a.capturing:
+            if dev == "key" and code == lc.VK_ESC:
+                a.jobs.put(("captured", None))
+                self.swallow_up.add(ident)
+                return True
+            if dev == "mouse" and code in lc.BAD_MOUSE:
+                return False                       # let clicks through while choosing
+            a.jobs.put(("captured", lc.make_binding(dev, code, self.mods)))
+            if dev == "key" or code in ("middle", "x1", "x2"):
+                self.swallow_up.add(ident)
+            return True
+
+        if not a.s["armed"]:
+            return False
+        repeat = ident in self.held
+        is_wheel = dev == "mouse" and code.startswith("wheel")
+
+        pk = a.s["pause_key"]
+        if lc.matches(pk, dev, code, self.mods) and a.poe_in_front():
+            if not is_wheel:
+                self.held.add(ident)
+                self.swallow_up.add(ident)
+            if not repeat:                          # holding the key down isn't a new press
+                if a.gate.press(time.monotonic()):
+                    a.jobs.put(("esc", None))
+                else:
+                    a.jobs.put(("note", "Pause key ignored (double-press protection)"))
+            return True
+
+        if lc.matches(a.s["logout_key"], dev, code, self.mods):
+            if not is_wheel:
+                self.held.add(ident)
+            if not repeat:
+                if not a.s["only_in_front"] or a.poe_in_front():
+                    a.jobs.put(("logout", None))
+                else:
+                    a.jobs.put(("note", "Logout key ignored - Path of Exile wasn't the window in front"))
+        return False
+
+
 # ----------------------------------------------------------------------------- the window
 
 class LogoutApp:
     def __init__(self):
         self.s = lc.merge_settings(load_json(SETTINGS, {}))
-        self.pids: set = set()
-        self.pids_lock = threading.Lock()
-        self.events: "queue.Queue[str]" = queue.Queue()
-        self.hook = None
-        self.capturing = False
+        self.poe = {}                      # pid -> exe
+        self.pids = frozenset()
+        self.jobs: "queue.Queue" = queue.Queue()
+        self.events: "queue.Queue" = queue.Queue()
+        self.gate = lc.Gate(self.s["pause_lockout"])
+        self.capturing = ""                # "" | "logout_key" | "pause_key"
         self.admin = is_admin()
 
         r = self.root = tk.Tk()
@@ -202,56 +377,82 @@ class LogoutApp:
         card.pack(fill="x", pady=(12, 0))
         self.state_lbl = tk.Label(card, font=("Segoe UI Semibold", 12), bg=CARD, anchor="w")
         self.state_lbl.pack(fill="x")
-        self.hint_lbl = tk.Label(card, font=FS, fg=MUTED, bg=CARD, anchor="w", justify="left")
+        self.hint_lbl = tk.Label(card, font=FS, fg=MUTED, bg=CARD, anchor="w", justify="left", wraplength=330)
         self.hint_lbl.pack(fill="x", pady=(2, 10))
         self.toggle_btn = self.button(card, "", self.toggle, primary=True)
         self.toggle_btn.pack(anchor="w")
 
-        # hotkey row
-        row = tk.Frame(wrap, bg=BG)
-        row.pack(fill="x", pady=(12, 0))
-        tk.Label(row, text="Logout key", font=F, fg=MUTED, bg=BG, width=11, anchor="w").pack(side="left")
-        self.key_lbl = tk.Label(row, font=FB, fg=GOLD_HI, bg=GOLD_BG, padx=10, pady=2)
-        self.key_lbl.pack(side="left")
-        self.change_btn = self.button(row, "Change", self.change_key)
-        self.change_btn.pack(side="left", padx=(8, 0))
+        # keys
+        keys = tk.Frame(wrap, bg=BG)
+        keys.pack(fill="x", pady=(12, 0))
+        self.key_lbls, self.change_btns = {}, {}
+        for i, (which, title, sub) in enumerate((("logout_key", "Logout", "cuts the connection"),
+                                                  ("pause_key", "Pause", "sends Esc"))):
+            tk.Label(keys, text=title, font=F, fg=TEXT, bg=BG, anchor="w").grid(row=i * 2, column=0, sticky="w")
+            tk.Label(keys, text=sub, font=FS, fg=MUTED, bg=BG, anchor="w").grid(row=i * 2 + 1, column=0, sticky="nw")
+            lbl = tk.Label(keys, font=FB, fg=GOLD_HI, bg=GOLD_BG, padx=10, pady=2, anchor="w")
+            lbl.grid(row=i * 2, column=1, rowspan=2, sticky="w", padx=(14, 0))
+            btn = self.button(keys, "Change", lambda w=which: self.change_key(w))
+            btn.grid(row=i * 2, column=2, rowspan=2, padx=(8, 0))
+            self.key_lbls[which], self.change_btns[which] = lbl, btn
+            if which == "pause_key":
+                self.clear_btn = self.button(keys, "Clear", self.clear_pause)
+                self.clear_btn.grid(row=i * 2, column=3, rowspan=2, padx=(6, 0))
+        keys.grid_columnconfigure(1, minsize=170)
+        keys.grid_rowconfigure(1, minsize=26)
+
+        lock = tk.Frame(wrap, bg=BG)
+        lock.pack(fill="x", pady=(6, 0))
+        tk.Label(lock, text="Double-press protection: pause key stays quiet for", font=FS, fg=MUTED,
+                 bg=BG).pack(side="left")
+        self.lock_btn = self.button(lock, "", self.cycle_lockout)
+        self.lock_btn.configure(font=FS, padx=8, pady=1)
+        self.lock_btn.pack(side="left", padx=(6, 0))
 
         # game row
         row2 = tk.Frame(wrap, bg=BG)
-        row2.pack(fill="x", pady=(8, 0))
-        tk.Label(row2, text="Game", font=F, fg=MUTED, bg=BG, width=11, anchor="w").pack(side="left")
+        row2.pack(fill="x", pady=(10, 0))
+        tk.Label(row2, text="Game", font=F, fg=MUTED, bg=BG).pack(side="left")
         self.game_lbl = tk.Label(row2, font=F, bg=BG, anchor="w")
-        self.game_lbl.pack(side="left")
+        self.game_lbl.pack(side="left", padx=(10, 0))
 
         # options
         opts = tk.Frame(wrap, bg=BG)
-        opts.pack(fill="x", pady=(10, 0))
-        self.v_front = self.check(opts, "Only when Path of Exile is the window in front", "only_in_front")
-        self.v_beep = self.check(opts, "Beep when it logs me out", "beep")
-        self.v_top = self.check(opts, "Keep this window on top", "topmost",
-                                after=lambda: r.attributes("-topmost", self.s["topmost"]))
+        opts.pack(fill="x", pady=(8, 0))
+        self.check(opts, "Logout key only when Path of Exile is the window in front", "only_in_front", self.render)
+        self.check(opts, "Beep when it logs me out", "beep")
+        self.check(opts, "Keep this window on top", "topmost",
+                   lambda: r.attributes("-topmost", self.s["topmost"]))
 
-        # last logout
+        # last result
         tk.Frame(wrap, bg=LINE, height=1).pack(fill="x", pady=(12, 8))
-        self.last_lbl = tk.Label(wrap, text="No logouts yet this session.", font=FS, fg=MUTED, bg=BG,
-                                 anchor="w", justify="left", wraplength=330)
+        self.last_lbl = tk.Label(wrap, text="Nothing yet this session.", font=FS, fg=MUTED, bg=BG,
+                                 anchor="w", justify="left", wraplength=360)
         self.last_lbl.pack(fill="x")
 
         set_window_icon(r, RES / "logout.ico")
         self.refresh_game()
-        self.apply_hook()
         self.render()
+
+        threading.Thread(target=self.worker, daemon=True).start()
+        self.hooks = Hooks(self) if IS_WIN else None
+        if self.hooks:
+            self.hooks.start()
         r.after(150, self.poll_events)
+        r.after(1000, self.check_hooks)
 
     # -- little widgets
     def button(self, parent, text, cmd, primary=False):
-        b = tk.Label(parent, text=text, font=FB, cursor="hand2", padx=12, pady=4,
-                     fg="#1a1610" if primary else TEXT, bg=GOLD if primary else RAISED)
+        b = tk.Label(parent, text=text, font=FB, cursor="hand2", padx=12, pady=4)
         b._primary = primary
         b.bind("<Button-1>", lambda e: cmd())
         b.bind("<Enter>", lambda e: b.configure(bg=GOLD_HI if b._primary else LINE))
-        b.bind("<Leave>", lambda e: b.configure(bg=GOLD if b._primary else RAISED))
+        b.bind("<Leave>", lambda e: self.paint(b))
+        self.paint(b)
         return b
+
+    def paint(self, b):
+        b.configure(fg="#1a1610" if b._primary else TEXT, bg=GOLD if b._primary else RAISED)
 
     def check(self, parent, text, key, after=None):
         v = tk.BooleanVar(value=self.s[key])
@@ -270,66 +471,103 @@ class LogoutApp:
     def save(self):
         save_json(SETTINGS, self.s)
 
+    def poe_in_front(self) -> bool:
+        return foreground_pid() in self.pids
+
     def render(self):
-        on = self.s["armed"] and self.hook is not None
-        key = lc.hotkey_label(self.s["hotkey"])
+        lk, pk = lc.binding_label(self.s["logout_key"]), self.s["pause_key"]
         if self.capturing:
-            self.state_lbl.configure(text="Press the key you want…", fg=GOLD_HI)
-            self.hint_lbl.configure(text="Esc cancels.")
-        elif on:
+            what = "logout" if self.capturing == "logout_key" else "pause"
+            self.state_lbl.configure(text=f"Press the {what} key or mouse button…", fg=GOLD_HI)
+            self.hint_lbl.configure(text="Any key, middle or side mouse button, or the wheel. Esc cancels.")
+        elif self.s["armed"]:
             self.state_lbl.configure(text="● ON", fg=GREEN)
-            where = " while Path of Exile is in front" if self.s["only_in_front"] else ""
-            self.hint_lbl.configure(text=f"Press {key}{where} to log out instantly.")
+            lines = [f"{lk}: log out instantly"
+                     + (" (while Path of Exile is in front)" if self.s["only_in_front"] else "")]
+            if pk:
+                lines.append(f"{lc.binding_label(pk)}: pause (Esc), in Path of Exile only")
+            self.hint_lbl.configure(text="\n".join(lines))
         else:
             self.state_lbl.configure(text="○ OFF", fg=MUTED)
-            self.hint_lbl.configure(text="The logout key does nothing until you turn it on.")
+            self.hint_lbl.configure(text="Your keys do nothing until you turn it on.")
         self.toggle_btn.configure(text="Turn off" if self.s["armed"] else "Turn on")
         self.toggle_btn._primary = not self.s["armed"]
-        self.toggle_btn.configure(bg=GOLD if self.toggle_btn._primary else RAISED,
-                                  fg="#1a1610" if self.toggle_btn._primary else TEXT)
-        self.key_lbl.configure(text=key)
+        self.paint(self.toggle_btn)
+        for which, lbl in self.key_lbls.items():
+            if self.capturing == which:
+                lbl.configure(text="press a key…", fg=TEXT)
+            else:
+                lbl.configure(text=lc.binding_label(self.s[which]), fg=GOLD_HI if self.s[which] else MUTED)
+        for which, b in self.change_btns.items():
+            b.configure(text="Cancel" if self.capturing == which else ("Change" if self.s[which] else "Set"))
+        self.lock_btn.configure(text=f"{self.s['pause_lockout']:g} s")
 
     def toggle(self):
         if self.capturing:
             return
         self.s["armed"] = not self.s["armed"]
+        self.gate.reset()
         self.save()
-        self.apply_hook()
         self.render()
 
-    def apply_hook(self):
-        import keyboard
-        if self.hook is not None:
-            try:
-                keyboard.remove_hotkey(self.hook)
-            except (KeyError, ValueError):
-                pass
-            self.hook = None
-        if self.s["armed"] and not self.capturing:
-            try:
-                self.hook = keyboard.add_hotkey(self.s["hotkey"], self.on_key, suppress=False)
-            except Exception:
-                log_error("hotkey")
-                self.s["hotkey"] = lc.DEFAULTS["hotkey"]
-                self.hook = keyboard.add_hotkey(self.s["hotkey"], self.on_key, suppress=False)
+    def cycle_lockout(self):
+        self.s["pause_lockout"] = lc.next_lockout(self.s["pause_lockout"])
+        self.gate = lc.Gate(self.s["pause_lockout"])
+        self.save()
+        self.render()
 
-    # -- the logout (runs on the keyboard thread, never waits for the window)
-    def on_key(self):
-        try:
-            with self.pids_lock:
-                pids = set(self.pids)
-            if not pids:
-                pids = find_poe_pids()
-            if self.s["only_in_front"] and foreground_pid() not in pids:
-                self.events.put(f"{time.strftime('%H:%M:%S')}  Ignored - Path of Exile wasn't the window in front")
-                return
-            cut, found, ms, code = cut_connections(pids)
-            if cut and self.s["beep"]:
-                beep()
-            self.events.put(f"{time.strftime('%H:%M:%S')}  {lc.result_text(cut, found, ms, code)}")
-        except Exception:
-            log_error("logout")
-            self.events.put("Logout failed - see poe_logout_data\\errors.txt")
+    def clear_pause(self):
+        if self.capturing:
+            return
+        self.s["pause_key"] = None
+        self.save()
+        self.render()
+
+    def change_key(self, which):
+        if self.capturing == which:
+            self.capturing = ""
+        elif not self.capturing:
+            self.capturing = which
+        self.render()
+
+    def key_chosen(self, b):
+        which, self.capturing = self.capturing, ""
+        if not which:
+            return
+        if b is not None:
+            other = "pause_key" if which == "logout_key" else "logout_key"
+            why = lc.binding_problem(b)
+            if not why and lc.same_input(b, self.s[other]):
+                why = "that's already your " + ("pause" if other == "pause_key" else "logout") + " key"
+            if why:
+                self.events.put(f"Not changed: {why}.")
+            else:
+                self.s[which] = b
+                self.gate.reset()
+                self.save()
+        self.render()
+
+    # -- background work (never on the hook thread)
+    def worker(self):
+        while True:
+            job, arg = self.jobs.get()
+            try:
+                if job == "captured":
+                    self.root.after(0, lambda b=arg: self.key_chosen(b))
+                elif job == "esc":
+                    send_esc()
+                    self.events.put(f"{time.strftime('%H:%M:%S')}  Pause - Esc sent")
+                elif job == "note":
+                    self.events.put(f"{time.strftime('%H:%M:%S')}  {arg}")
+                elif job == "logout":
+                    pids = set(self.pids) or set(find_poe())
+                    cut, found, ms, code = cut_connections(pids)
+                    if cut and self.s["beep"]:
+                        beep()
+                    self.events.put(f"{time.strftime('%H:%M:%S')}  {lc.result_text(cut, found, ms, code)}")
+            except Exception:
+                log_error(job)
+                self.events.put(f"{job} failed - see poe_logout_data\\errors.txt")
 
     def poll_events(self):
         try:
@@ -340,69 +578,50 @@ class LogoutApp:
         self.root.after(150, self.poll_events)
 
     def refresh_game(self):
-        """Every 2 s: is the game running? (keeps the logout key from having to look it up)"""
+        """Every 2 s: which Path of Exile is running (the hooks use the cached PIDs)."""
         try:
-            pids = find_poe_pids()
-            with self.pids_lock:
-                self.pids = pids
-            if pids:
-                self.game_lbl.configure(text="Path of Exile is running", fg=GREEN)
-            else:
-                self.game_lbl.configure(text="Path of Exile isn't running", fg=MUTED)
+            self.poe = find_poe()
+            self.pids = frozenset(self.poe)
+            name = lc.game_name(self.poe.values())
+            self.game_lbl.configure(text=f"{name} is running" if name else "Path of Exile isn't running",
+                                    fg=GREEN if name else MUTED)
         except Exception:
             log_error("refresh")
         self.root.after(2000, self.refresh_game)
 
-    # -- change the key
-    def change_key(self):
-        if self.capturing:
-            return
-        self.capturing = True
-        self.apply_hook()        # off while choosing
-        self.render()
-
-        def read():
-            import keyboard
-            try:
-                h = keyboard.read_hotkey(suppress=False)
-            except Exception:
-                log_error("read key")
-                h = ""
-            self.root.after(0, lambda: self.key_chosen(h))
-        threading.Thread(target=read, daemon=True).start()
-
-    def key_chosen(self, h):
-        h = lc.clean_hotkey(h)
-        self.capturing = False
-        if h:
-            self.s["hotkey"] = h
-            self.save()
-        self.apply_hook()
-        self.render()
+    def check_hooks(self):
+        if self.hooks and not self.hooks.ok:
+            self.events.put("Couldn't watch the keyboard and mouse - try reopening PoE Logout.")
 
     def close(self):
         try:
             self.s["geom"] = "+%d+%d" % (self.root.winfo_x(), self.root.winfo_y())
             self.save()
-            import keyboard
-            keyboard.unhook_all()
+            if self.hooks:
+                self.hooks.stop()
         except Exception:
             pass
         self.root.destroy()
 
 
 def selftest(out: str) -> None:
-    """For the build: check the packed exe has everything it needs (never cuts anything)."""
+    """For the build: check the packed exe has everything it needs (never cuts or presses anything)."""
     res = {"ok": False}
     try:
-        import keyboard  # noqa: F401
-        import psutil  # noqa: F401
+        import psutil
         row = MIB_TCPROW(*lc.tcp_row(lc.Conn(1, "ESTABLISHED", ("10.0.0.2", 50000), ("1.2.3.4", 6112))))
         res["row"] = [row.dwState, row.dwLocalAddr, row.dwLocalPort, row.dwRemoteAddr, row.dwRemotePort]
-        res["poe_running"] = bool(find_poe_pids())
+        res["poe"] = lc.game_name(find_poe().values())
         res["tcp_table"] = len(psutil.net_connections(kind="tcp4"))
         res["icon"] = (RES / "logout.ico").is_file()
-        res["ok"] = res["icon"] and row.dwRemotePort == 0xE017
+        res["input_size"] = ctypes.sizeof(INPUT)
+        # hooks can be installed (then removed straight away)
+        cb = HOOKPROC(lambda n, w, l: _u32.CallNextHookEx(None, n, w, l))
+        h = _u32.SetWindowsHookExW(13, cb, _k32.GetModuleHandleW(None), 0)
+        res["hook"] = bool(h)
+        if h:
+            _u32.UnhookWindowsHookEx(h)
+        res["ok"] = res["icon"] and row.dwRemotePort == 0xE017 and res["input_size"] in (28, 40)
     except Exception:
         res["error"] = traceback.format_exc()
     Path(out).write_text(json.dumps(res), "utf-8")
@@ -422,8 +641,8 @@ def main():
         except Exception:
             pass
         # one copy at a time
-        ctypes.windll.kernel32.CreateMutexW(None, False, "DansWorkshop.PoELogout")
-        if ctypes.windll.kernel32.GetLastError() == 183:
+        _k32.CreateMutexW(None, False, "DansWorkshop.PoELogout")
+        if _k32.GetLastError() == 183:
             hwnd = _u32.FindWindowW(None, APP)
             if hwnd:
                 _u32.ShowWindow(hwnd, 9)
