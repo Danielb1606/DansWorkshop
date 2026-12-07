@@ -21,8 +21,11 @@ can't send a second Esc for that.
   standalone/Steam/Kakao/Epic, PoE 1 and 2), `game_name()` (PoE 2 = "Path of Exile 2" in the exe path),
   MIB_TCPROW values (network byte order), picking ESTABLISHED IPv4 connections, low-level mouse messages
   (`mouse_input`: middle, x1/x2 side buttons, wheel up/down, tilt), bindings, `Gate` (lockout), settings merge
-  (also converts v1.0's text `hotkey`), messages.
+  (also converts 1.0's text `hotkey` and 1.1's single `logout_key`/`pause_key`), messages.
 - Bindings: `{"dev": "key", "vk": <virtual key>, "mods": [...]}` or `{"dev": "mouse", "btn": "x1"|..., "mods": [...]}`.
+  Each action has a LIST of bindings (Dan's request, 1.2: e.g. wheel up AND wheel down both pause), up to
+  MAX_KEYS (6), shown as removable chips with "+ Add a key". `add_binding` refuses duplicates and a key that's
+  already on the other action. All pause keys share ONE `Gate`, so a wheel flick (many notches) = one pause.
   A binding with no Ctrl/Shift/Alt fires whatever else is held (Shift to stand still mustn't block it).
   Not allowed: left/right click, Esc, Enter, Space, Windows, a bare modifier, the same key for both.
 - `logout.py`: the window + `Hooks` (WH_KEYBOARD_LL + WH_MOUSE_LL on their own thread with a message loop;
@@ -37,11 +40,11 @@ can't send a second Esc for that.
   time, so mashing keeps you paused. Logout and pause have no lockout between them (Dan's choice).
 - Needs administrator (SetTcpEntry error 5/317 otherwise). The Workshop launches everything elevated; on its
   own the exe asks for UAC. A red banner shows when it isn't elevated.
-- Settings next to the exe in `poe_logout_data/settings.json` (logout_key, pause_key, pause_lockout, armed,
+- Settings next to the exe in `poe_logout_data/settings.json` (logout_keys, pause_keys, pause_lockout, armed,
   only_in_front, beep, topmost, geom); errors in `poe_logout_data/errors.txt`. Portable.
 - Single instance (mutex `DansWorkshop.PoELogout`); a second launch brings the first to the front.
-- Default logout key ` (backtick, Lutbot's default); pause key unset until chosen. Change/Set = press a key,
-  combo, middle/side button or wheel; Esc cancels.
+- Default logout key ` (backtick, Lutbot's default); no pause keys until added. "+ Add a key" = press a key,
+  combo, middle/side button or wheel; Esc or Cancel stops. ✕ removes one.
 - Icon: `logout.ico` (red life globe with "PoE" inside a power-symbol ring, "LOGOUT" underneath, gold-edged
   dark tile like PoE Flip). Drawn by `make_icon.py`, which also writes the tile picture
   `assets/app_poe-logout.png`. Window icons via WM_SETICON (never iconphoto).
@@ -58,6 +61,7 @@ builds, runs the self-test, then publishes `PoELogout.exe` as release `logout-v<
 Run `python poe_logout/tests/test_logout.py` first.
 
 ## History
+- 1.2.0 - several keys per action (e.g. wheel up + wheel down both pause), shared double-press protection.
 - 1.1.0 - pause key (one Esc, swallowed, 2 s double-press protection); mouse buttons and wheel can be bound;
   own Windows hooks instead of the keyboard library; shows PoE 1 / PoE 2.
 - 1.0.0 - first version: on/off, choose the key, only-when-PoE-is-in-front, beep, keep on top, last result.

@@ -23,7 +23,7 @@ from pathlib import Path
 
 import logoutcore as lc
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 APP = "PoE Logout"
 IS_WIN = sys.platform == "win32"
 BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
@@ -311,8 +311,7 @@ class Hooks(threading.Thread):
         repeat = ident in self.held
         is_wheel = dev == "mouse" and code.startswith("wheel")
 
-        pk = a.s["pause_key"]
-        if lc.matches(pk, dev, code, self.mods) and a.poe_in_front():
+        if lc.matches_any(a.s["pause_keys"], dev, code, self.mods) and a.poe_in_front():
             if not is_wheel:
                 self.held.add(ident)
                 self.swallow_up.add(ident)
@@ -323,7 +322,7 @@ class Hooks(threading.Thread):
                     a.jobs.put(("note", "Pause key ignored (double-press protection)"))
             return True
 
-        if lc.matches(a.s["logout_key"], dev, code, self.mods):
+        if lc.matches_any(a.s["logout_keys"], dev, code, self.mods):
             if not is_wheel:
                 self.held.add(ident)
             if not repeat:
@@ -344,7 +343,7 @@ class LogoutApp:
         self.jobs: "queue.Queue" = queue.Queue()
         self.events: "queue.Queue" = queue.Queue()
         self.gate = lc.Gate(self.s["pause_lockout"])
-        self.capturing = ""                # "" | "logout_key" | "pause_key"
+        self.capturing = ""                # "" | "logout_keys" | "pause_keys"
         self.admin = is_admin()
 
         r = self.root = tk.Tk()
@@ -382,24 +381,19 @@ class LogoutApp:
         self.toggle_btn = self.button(card, "", self.toggle, primary=True)
         self.toggle_btn.pack(anchor="w")
 
-        # keys
-        keys = tk.Frame(wrap, bg=BG)
-        keys.pack(fill="x", pady=(12, 0))
-        self.key_lbls, self.change_btns = {}, {}
-        for i, (which, title, sub) in enumerate((("logout_key", "Logout", "cuts the connection"),
-                                                  ("pause_key", "Pause", "sends Esc"))):
-            tk.Label(keys, text=title, font=F, fg=TEXT, bg=BG, anchor="w").grid(row=i * 2, column=0, sticky="w")
-            tk.Label(keys, text=sub, font=FS, fg=MUTED, bg=BG, anchor="w").grid(row=i * 2 + 1, column=0, sticky="nw")
-            lbl = tk.Label(keys, font=FB, fg=GOLD_HI, bg=GOLD_BG, padx=10, pady=2, anchor="w")
-            lbl.grid(row=i * 2, column=1, rowspan=2, sticky="w", padx=(14, 0))
-            btn = self.button(keys, "Change", lambda w=which: self.change_key(w))
-            btn.grid(row=i * 2, column=2, rowspan=2, padx=(8, 0))
-            self.key_lbls[which], self.change_btns[which] = lbl, btn
-            if which == "pause_key":
-                self.clear_btn = self.button(keys, "Clear", self.clear_pause)
-                self.clear_btn.grid(row=i * 2, column=3, rowspan=2, padx=(6, 0))
-        keys.grid_columnconfigure(1, minsize=170)
-        keys.grid_rowconfigure(1, minsize=26)
+        # keys: each action has a list of keys, each removable, plus "+ Add"
+        self.key_boxes = {}
+        for which, title, sub in (("logout_keys", "Logout", "cuts the connection"),
+                                  ("pause_keys", "Pause", "sends Esc")):
+            row = tk.Frame(wrap, bg=BG)
+            row.pack(fill="x", pady=(12, 0))
+            left = tk.Frame(row, bg=BG)
+            left.pack(side="left", anchor="n")
+            tk.Label(left, text=title, font=F, fg=TEXT, bg=BG, anchor="w", width=12).pack(anchor="w")
+            tk.Label(left, text=sub, font=FS, fg=MUTED, bg=BG, anchor="w").pack(anchor="w")
+            box = tk.Frame(row, bg=BG)
+            box.pack(side="left", fill="x", expand=True, anchor="n")
+            self.key_boxes[which] = box
 
         lock = tk.Frame(wrap, bg=BG)
         lock.pack(fill="x", pady=(6, 0))
@@ -475,9 +469,10 @@ class LogoutApp:
         return foreground_pid() in self.pids
 
     def render(self):
-        lk, pk = lc.binding_label(self.s["logout_key"]), self.s["pause_key"]
+        lk = " / ".join(lc.binding_label(b) for b in self.s["logout_keys"]) or "no logout key"
+        pk = " / ".join(lc.binding_label(b) for b in self.s["pause_keys"])
         if self.capturing:
-            what = "logout" if self.capturing == "logout_key" else "pause"
+            what = "logout" if self.capturing == "logout_keys" else "pause"
             self.state_lbl.configure(text=f"Press the {what} key or mouse button…", fg=GOLD_HI)
             self.hint_lbl.configure(text="Any key, middle or side mouse button, or the wheel. Esc cancels.")
         elif self.s["armed"]:
@@ -485,7 +480,7 @@ class LogoutApp:
             lines = [f"{lk}: log out instantly"
                      + (" (while Path of Exile is in front)" if self.s["only_in_front"] else "")]
             if pk:
-                lines.append(f"{lc.binding_label(pk)}: pause (Esc), in Path of Exile only")
+                lines.append(f"{pk}: pause (Esc), in Path of Exile only")
             self.hint_lbl.configure(text="\n".join(lines))
         else:
             self.state_lbl.configure(text="○ OFF", fg=MUTED)
@@ -493,13 +488,25 @@ class LogoutApp:
         self.toggle_btn.configure(text="Turn off" if self.s["armed"] else "Turn on")
         self.toggle_btn._primary = not self.s["armed"]
         self.paint(self.toggle_btn)
-        for which, lbl in self.key_lbls.items():
+        for which, box in self.key_boxes.items():
+            for w in box.winfo_children():
+                w.destroy()
+            for i, b in enumerate(self.s[which]):
+                chip = tk.Frame(box, bg=GOLD_BG)
+                chip.pack(anchor="w", pady=(0, 4))
+                tk.Label(chip, text=lc.binding_label(b), font=FB, fg=GOLD_HI, bg=GOLD_BG, padx=10, pady=2
+                         ).pack(side="left")
+                x = tk.Label(chip, text="✕", font=FS, fg=MUTED, bg=GOLD_BG, padx=8, cursor="hand2")
+                x.pack(side="left")
+                x.bind("<Button-1>", lambda e, w=which, n=i: self.remove_key(w, n))
+                x.bind("<Enter>", lambda e, x=x: x.configure(fg=RED))
+                x.bind("<Leave>", lambda e, x=x: x.configure(fg=MUTED))
             if self.capturing == which:
-                lbl.configure(text="press a key…", fg=TEXT)
-            else:
-                lbl.configure(text=lc.binding_label(self.s[which]), fg=GOLD_HI if self.s[which] else MUTED)
-        for which, b in self.change_btns.items():
-            b.configure(text="Cancel" if self.capturing == which else ("Change" if self.s[which] else "Set"))
+                tk.Label(box, text="press a key or mouse button…", font=FB, fg=TEXT, bg=RAISED, padx=10,
+                         pady=2).pack(anchor="w", pady=(0, 4))
+                self.button(box, "Cancel", lambda w=which: self.change_key(w)).pack(anchor="w")
+            elif len(self.s[which]) < lc.MAX_KEYS:
+                self.button(box, "+ Add a key", lambda w=which: self.change_key(w)).pack(anchor="w")
         self.lock_btn.configure(text=f"{self.s['pause_lockout']:g} s")
 
     def toggle(self):
@@ -516,10 +523,10 @@ class LogoutApp:
         self.save()
         self.render()
 
-    def clear_pause(self):
+    def remove_key(self, which, n):
         if self.capturing:
             return
-        self.s["pause_key"] = None
+        self.s[which] = [b for i, b in enumerate(self.s[which]) if i != n]
         self.save()
         self.render()
 
@@ -535,14 +542,12 @@ class LogoutApp:
         if not which:
             return
         if b is not None:
-            other = "pause_key" if which == "logout_key" else "logout_key"
-            why = lc.binding_problem(b)
-            if not why and lc.same_input(b, self.s[other]):
-                why = "that's already your " + ("pause" if other == "pause_key" else "logout") + " key"
+            other = "pause_keys" if which == "logout_keys" else "logout_keys"
+            new, why = lc.add_binding(self.s[which], b, self.s[other], "pause" if other == "pause_keys" else "logout")
             if why:
-                self.events.put(f"Not changed: {why}.")
+                self.events.put(f"Not added: {why}.")
             else:
-                self.s[which] = b
+                self.s[which] = new
                 self.gate.reset()
                 self.save()
         self.render()

@@ -8,6 +8,7 @@ Pause: a key (or mouse button / wheel) of your choice sends ONE Esc to the game 
 remap. After it fires, further presses are ignored until the key has been left alone for
 the lockout time (default 2 s), so a panicked double-press can't unpause you.
 """
+import copy
 import socket
 import struct
 from typing import Dict, Iterable, List, NamedTuple, Optional, Set, Tuple
@@ -28,9 +29,11 @@ BAD_MOUSE = {"left", "right"}                         # you need these to play
 LOGOUT_DEFAULT = {"dev": "key", "vk": 0xC0, "mods": []}   # ` (Lutbot's default)
 LOCKOUTS = [1.0, 1.5, 2.0, 3.0, 5.0]
 
+MAX_KEYS = 6                     # per action
+
 DEFAULTS = {
-    "logout_key": LOGOUT_DEFAULT,
-    "pause_key": None,          # sends Esc; off until you pick one
+    "logout_keys": [LOGOUT_DEFAULT],
+    "pause_keys": [],           # send Esc; none until you pick some
     "pause_lockout": 2.0,       # seconds the pause key stays quiet after a press
     "armed": True,              # both keys on when the app opens
     "only_in_front": True,      # logout key only while Path of Exile is the window in front
@@ -159,6 +162,22 @@ def same_input(a: Optional[Dict], b: Optional[Dict]) -> bool:
     return a.get("vk") == b.get("vk") if a.get("dev") == "key" else a.get("btn") == b.get("btn")
 
 
+def matches_any(bs, dev: str, code, held_mods: Set[str]) -> bool:
+    return any(matches(b, dev, code, held_mods) for b in bs or [])
+
+
+def add_binding(mine: List[Dict], b: Optional[Dict], other: List[Dict], other_name: str):
+    """(new list, '') or (unchanged list, why not). Same key with different Ctrl/Shift/Alt counts as the same."""
+    why = binding_problem(b)
+    if not why and any(same_input(b, o) for o in other):
+        why = f"that's already one of your {other_name} keys"
+    if not why and any(same_input(b, o) for o in mine):
+        why = "you already have that one"
+    if not why and len(mine) >= MAX_KEYS:
+        why = f"{MAX_KEYS} keys is the most"
+    return (mine, why) if why else (list(mine) + [b], "")
+
+
 def matches(b: Optional[Dict], dev: str, code, held_mods: Set[str]) -> bool:
     """Does this input fire the binding? A binding with no Ctrl/Shift/Alt fires whatever
     else is held (so holding Shift to stand still doesn't block your pause key)."""
@@ -249,7 +268,7 @@ def old_hotkey_to_binding(h) -> Optional[Dict]:
 
 
 def merge_settings(saved) -> dict:
-    s = {k: (dict(v) if isinstance(v, dict) else v) for k, v in DEFAULTS.items()}
+    s = copy.deepcopy(DEFAULTS)
     if not isinstance(saved, dict):
         return s
     for k in ("armed", "only_in_front", "beep", "topmost"):
@@ -260,16 +279,22 @@ def merge_settings(saved) -> dict:
     lo = saved.get("pause_lockout")
     if isinstance(lo, (int, float)) and not isinstance(lo, bool) and 0.2 <= lo <= 10:
         s["pause_lockout"] = float(lo)
-    lk = saved.get("logout_key")
-    if lk is None and "hotkey" in saved:
-        lk = old_hotkey_to_binding(saved.get("hotkey"))
-    if isinstance(lk, dict) and not binding_problem(lk):
-        s["logout_key"] = make_binding(lk["dev"], lk.get("vk") if lk["dev"] == "key" else lk.get("btn"),
-                                       lk.get("mods") or [])
-    pk = saved.get("pause_key")
-    if isinstance(pk, dict) and not binding_problem(pk) and not same_input(pk, s["logout_key"]):
-        s["pause_key"] = make_binding(pk["dev"], pk.get("vk") if pk["dev"] == "key" else pk.get("btn"),
-                                      pk.get("mods") or [])
+    def clean(lst):
+        out = []
+        for b in lst if isinstance(lst, list) else []:
+            if isinstance(b, dict) and not binding_problem(b) and not any(same_input(b, o) for o in out):
+                out.append(make_binding(b["dev"], b.get("vk") if b["dev"] == "key" else b.get("btn"),
+                                        b.get("mods") or []))
+        return out[:MAX_KEYS]
+
+    if "logout_keys" in saved:
+        s["logout_keys"] = clean(saved.get("logout_keys"))
+    else:                                           # 1.0 ("hotkey" text) / 1.1 (single "logout_key")
+        old = saved.get("logout_key") or old_hotkey_to_binding(saved.get("hotkey"))
+        if old:
+            s["logout_keys"] = clean([old]) or s["logout_keys"]
+    pk = saved.get("pause_keys") if "pause_keys" in saved else [saved.get("pause_key")]
+    s["pause_keys"] = [b for b in clean(pk) if not any(same_input(b, o) for o in s["logout_keys"])]
     return s
 
 
