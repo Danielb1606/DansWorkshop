@@ -1110,8 +1110,17 @@ class Hub:
         if not quiet:
             n = len(self.updates_ready()) + (1 if (self.checker.results.get("hub") and
                                                    core.newer(self.checker.results["hub"].version, core.__version__)) else 0)
-            if self.checker.errors and not n:
+            lim = self.checker.limited_until
+            if self.checker.errors and not n and lim:
+                when = time.strftime("%I:%M %p", time.localtime(lim)).lstrip("0").lower()
+                self.say("GitHub only allows 60 update checks an hour from one internet connection, and they're "
+                         f"used up for now. Try again after {when}.", "bad", "check")
+            elif self.checker.errors and not n:
                 self.say("Couldn't reach GitHub to check for updates. Check your internet and try again.", "bad", "check")
+            elif not n and self.checker.cached_from:
+                when = time.strftime("%I:%M %p", time.localtime(self.checker.cached_from)).lstrip("0").lower()
+                self.say(f"Everything is up to date (going by GitHub's last answer at {when} - "
+                         "it's not answering new checks right now).", "good", "check")
             elif not n:
                 self.say("Everything is up to date.", "good", "check")
         self._paint_checked()

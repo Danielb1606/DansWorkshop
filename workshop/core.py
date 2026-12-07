@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-__version__ = "1.6.1"
+__version__ = "1.6.2"
 APP_NAME = "Dan's Workshop"
 EXE_NAME = "Dan's Workshop.exe"
 HUB_REPO = "Danielb1606/DansWorkshop"
@@ -359,8 +359,72 @@ def http_json(url: str, timeout: float = 10):
         return json.load(r)
 
 
+class GitHubLimited(Exception):
+    """GitHub's hourly limit for checks without signing in (60 per internet connection) is used up."""
+
+    def __init__(self, reset: float):
+        super().__init__("GitHub's hourly limit is used up")
+        self.reset = reset
+
+
+_gh_lock = threading.Lock()
+
+
+def _gh_cache_path() -> Path:
+    return DATA_DIR / "github_cache.json"
+
+
+def github_get(url: str):
+    """GitHub API GET that remembers each answer with its ETag. Asking again with the ETag costs nothing
+    from the hourly limit when nothing changed (GitHub answers 304). Returns (data, from_cache_time or 0):
+    when GitHub is unreachable or the limit is used up, the last answer is returned instead (if any)."""
+    import urllib.error
+    with _gh_lock:
+        try:
+            cache = json.loads(_gh_cache_path().read_text("utf-8"))
+        except (OSError, ValueError):
+            cache = {}
+    hit = cache.get(url) or {}
+    headers = {**UA, "Accept": "application/vnd.github+json"}
+    if hit.get("etag"):
+        headers["If-None-Match"] = hit["etag"]
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=10) as r:
+            data = json.load(r)
+            entry = {"etag": r.headers.get("ETag", ""), "data": data, "time": time.time()}
+    except urllib.error.HTTPError as e:
+        if e.code == 304 and "data" in hit:
+            entry = dict(hit, time=time.time())
+            data = hit["data"]
+        elif e.code in (403, 429) and (e.headers.get("X-RateLimit-Remaining") == "0" or e.code == 429):
+            reset = float(e.headers.get("X-RateLimit-Reset") or (time.time() + 3600))
+            if "data" in hit:
+                return hit["data"], hit.get("time", 1)
+            raise GitHubLimited(reset)
+        else:
+            raise
+    except Exception:
+        if "data" in hit:
+            return hit["data"], hit.get("time", 1)
+        raise
+    with _gh_lock:
+        try:
+            try:
+                cache = json.loads(_gh_cache_path().read_text("utf-8"))
+            except (OSError, ValueError):
+                cache = {}
+            cache[url] = entry
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            tmp = _gh_cache_path().with_suffix(".tmp")
+            tmp.write_text(json.dumps(cache), "utf-8")
+            os.replace(tmp, _gh_cache_path())
+        except OSError:
+            pass
+    return data, 0
+
+
 def github_releases(repo: str) -> List[dict]:
-    return http_json(f"https://api.github.com/repos/{repo}/releases?per_page=40")
+    return github_get(f"https://api.github.com/repos/{repo}/releases?per_page=40")[0]
 
 
 def tag_version(tag) -> str:
@@ -1352,13 +1416,18 @@ def task_ok(settings: dict, exe: Path) -> bool:
 UPDATE_DIR_NAME = "update"
 
 
-def hub_latest() -> Optional[UpdateInfo]:
-    d = http_json(f"https://api.github.com/repos/{HUB_REPO}/releases/latest")
-    a = next((x for x in d.get("assets", []) if x.get("name") == HUB_ASSET), None)
-    if not a:
-        return None
-    return UpdateInfo(str(d.get("tag_name", "")).lstrip("vV"), (d.get("body") or "").strip(),
-                      a["browser_download_url"], int(a.get("size") or 0))
+def hub_latest(releases: Optional[List[dict]] = None) -> Optional[UpdateInfo]:
+    """Newest Workshop release: the newest release in the repo carrying DansWorkshop.zip (PoE Flip /
+    PoE Logout releases live in the same repo but carry their own exe instead)."""
+    rels = releases if releases is not None else github_releases(HUB_REPO)
+    for d in rels:
+        if d.get("draft") or d.get("prerelease"):
+            continue
+        a = next((x for x in d.get("assets", []) if x.get("name") == HUB_ASSET), None)
+        if a:
+            return UpdateInfo(str(d.get("tag_name", "")).lstrip("vV"), (d.get("body") or "").strip(),
+                              a["browser_download_url"], int(a.get("size") or 0))
+    return None
 
 
 def _detached(args: List[str], cwd: Path) -> subprocess.Popen:
@@ -1524,6 +1593,8 @@ class Checker:
         self.errors: Dict[str, str] = {}
         self.releases: Dict[str, List[dict]] = {}
         self.last_checked: Optional[float] = None
+        self.limited_until: float = 0.0          # GitHub's hourly limit used up and nothing saved to fall back on
+        self.cached_from: float = 0.0            # some answers came from GitHub's last reply at this time
         self.busy = False
 
     def run(self, apps: List[AppDef], done: Callable[[], None]) -> bool:
@@ -1533,21 +1604,38 @@ class Checker:
 
         def work():
             res, errs, rels = {}, {}, {}
+            by_repo: Dict[str, List[dict]] = {}          # each repo asked ONCE per check (hub, Flip, Logout share one)
+            limited, cached = 0.0, 0.0
+
+            def releases_of(repo):
+                nonlocal cached
+                if repo not in by_repo:
+                    data, when = github_get(f"https://api.github.com/repos/{repo}/releases?per_page=40")
+                    by_repo[repo] = data
+                    if when:
+                        cached = max(cached, when)
+                return by_repo[repo]
+
             for app in apps:
                 if app.kind in ("custom", "external", "script"):
                     continue
                 try:
                     if app.kind == "github-exe":
-                        rels[app.id] = github_releases(app.repo)
+                        rels[app.id] = releases_of(app.repo)
                     res[app.id] = latest_for(app, rels.get(app.id))
-                except Exception as e:                   # offline, rate limited...
+                except GitHubLimited as e:
+                    limited, errs[app.id] = e.reset, str(e)
+                except Exception as e:                   # offline...
                     errs[app.id] = str(e)
             try:
-                res["hub"] = hub_latest()
+                res["hub"] = hub_latest(releases_of(HUB_REPO))
+            except GitHubLimited as e:
+                limited, errs["hub"] = e.reset, str(e)
             except Exception as e:
                 errs["hub"] = str(e)
             with self.lock:
                 self.results, self.errors, self.releases = res, errs, rels
+                self.limited_until, self.cached_from = limited, cached
                 self.last_checked = time.time()
                 self.busy = False
             done()

@@ -241,4 +241,55 @@ check(core.match_release_by_size(rels, "PoELogout.exe", 4000) == "1.0.0", "logou
 check(core.tag_version("logout-v1.0.0") == "1.0.0", "logout tag version")
 check((core.ASSETS / pl.icon).is_file(), "logout icon file")
 
+# GitHub: answers are remembered with their ETag; "nothing changed" (304) and the hourly limit fall back to
+# the saved answer; the limit with nothing saved raises GitHubLimited; each repo is asked once per check
+import http.server
+import threading as _th
+hits = {"n": 0, "mode": "ok"}
+
+
+class FakeGitHub(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        hits["n"] += 1
+        if hits["mode"] == "limited":
+            self.send_response(403)
+            self.send_header("X-RateLimit-Remaining", "0")
+            self.send_header("X-RateLimit-Reset", "2000000000")
+            self.end_headers()
+            return
+        if self.headers.get("If-None-Match") == '"v1"':
+            self.send_response(304)
+            self.end_headers()
+            return
+        body = json.dumps([{"tag_name": "logout-v1.2.1", "assets": [{"name": "PoELogout.exe", "size": 5,
+                            "browser_download_url": "x"}]},
+                           {"tag_name": "v1.6.2", "assets": [{"name": "DansWorkshop.zip", "size": 9,
+                            "browser_download_url": "y"}]}]).encode()
+        self.send_response(200)
+        self.send_header("ETag", '"v1"')
+        self.end_headers()
+        self.wfile.write(body)
+
+
+srv = http.server.HTTPServer(("127.0.0.1", 0), FakeGitHub)
+_th.Thread(target=srv.serve_forever, daemon=True).start()
+url = f"http://127.0.0.1:{srv.server_port}/repos/x/releases"
+d1, c1 = core.github_get(url)
+check(c1 == 0 and d1[1]["tag_name"] == "v1.6.2", "first answer")
+d2, c2 = core.github_get(url)
+check(d2 == d1 and c2 == 0 and hits["n"] == 2, "304 uses the saved answer")
+hits["mode"] = "limited"
+d3, c3 = core.github_get(url)
+check(d3 == d1 and c3 > 0, "limit used up -> saved answer, flagged as old")
+try:
+    core.github_get(url + "?other")
+    check(False, "should be limited")
+except core.GitHubLimited as e:
+    check(e.reset == 2000000000, "limited with nothing saved")
+check(core.hub_latest(d1).version == "1.6.2", "hub release found among app releases")
+srv.shutdown()
+
 print(f"all {ok} checks passed")

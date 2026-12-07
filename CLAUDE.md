@@ -80,6 +80,12 @@ opens, shows and updates them. Owner: GitHub `Danielb1606`. Repo: `Danielb1606/D
   area, 64% wide, max 4) so the tiles never shrink; nothing is packed above the grid. `say(text, tone, key)`:
   a newer message with the same key (app id / "check" / "hub") replaces the older; tone "good" ("done")
   fades after 6-15 s; "ready to install", progress and errors stay until closed or replaced.
+- GitHub checks (1.6.2): without signing in GitHub allows 60 API calls/hour per internet connection; Dan hit it
+  ("Couldn't reach GitHub"). Now each repo is asked ONCE per check (hub + PoE Flip + PoE Logout share this repo;
+  `hub_latest` reads the newest release with DansWorkshop.zip from that list - no /releases/latest call), and
+  `github_get` saves answers + ETags in workshop_data\github_cache.json: unchanged answers (304) cost nothing,
+  and when GitHub refuses or is unreachable the saved answer is used. Limit with nothing saved -> message
+  says so with the time it resets (X-RateLimit-Reset), not "check your internet".
 - "Request a change" (card menu) copies a brief pointing at the app's repo CLAUDE.md and opens claude.ai.
 - Lightweight: no background work except a 3 s process check; nothing runs when idle.
 
@@ -94,6 +100,7 @@ Bump `__version__` in workshop/core.py and push to main. The workflow tests, bui
 Run `python tests/test_core.py` first.
 
 ## History
+- 1.6.2 - fewer GitHub calls, remembered answers, honest message when GitHub's hourly limit is reached.
 - 1.6.1 - fixes the admin prompt from a taskbar pin that opened the exe; pins of the window now use the no-prompt task.
 - 1.6.0 - messages float over the tiles instead of squeezing them; done messages fade; one message per app.
 - 1.5.1 - PoE Logout tile description mentions the pause key.
