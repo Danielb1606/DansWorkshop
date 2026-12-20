@@ -51,6 +51,10 @@ opens, shows and updates them. Owner: GitHub `Danielb1606`. Repo: `Danielb1606/D
   Source in THIS repo under `poe_logout/` (notes: `poe_logout/CLAUDE.md`), built by `.github/workflows/logout.yml`,
   released as `logout-v<version>` with asset `PoELogout.exe`, never "latest". Installs from its releases like PoE Flip.
   Will grow into Dan's PoE helper (more features to come).
+- **PoE Stash Sorter** (`poe-stash-sorter`, kind `github-exe`): tidies one PoE2 stash tab in place, grouped by item
+  type (reads types via the stash search). Source in its OWN repo `Danielb1606/PoEStashSorter` (notes: its CLAUDE.md;
+  Dan keeps a clone in `apps\PoE Stash Sorter\source\`), released as `v<version>` with asset `PoEStashSorter.exe`.
+  Tile picture = its D1 icon (`assets/app_poe-stash-sorter.png`, copied from that repo).
 - Custom apps: "Add an app" copies the exe's folder into apps\ (kind `custom`, no updates).
 
 ## Behaviour decisions (from Dan)
@@ -100,6 +104,7 @@ Bump `__version__` in workshop/core.py and push to main. The workflow tests, bui
 Run `python tests/test_core.py` first.
 
 ## History
+- 1.7.0 - PoE Stash Sorter tile.
 - 1.6.2 - fewer GitHub calls, remembered answers, honest message when GitHub's hourly limit is reached.
 - 1.6.1 - fixes the admin prompt from a taskbar pin that opened the exe; pins of the window now use the no-prompt task.
 - 1.6.0 - messages float over the tiles instead of squeezing them; done messages fade; one message per app.

@@ -241,6 +241,14 @@ check(core.match_release_by_size(rels, "PoELogout.exe", 4000) == "1.0.0", "logou
 check(core.tag_version("logout-v1.0.0") == "1.0.0", "logout tag version")
 check((core.ASSETS / pl.icon).is_file(), "logout icon file")
 
+# PoE Stash Sorter: its own repo, plain v<version> tags
+ps = next(a for a in core.BUILTIN if a.id == "poe-stash-sorter")
+check(ps.kind == "github-exe" and ps.repo == "Danielb1606/PoEStashSorter" and ps.asset == "PoEStashSorter.exe",
+      "stash sorter tile")
+check(core.match_release_by_size([{"tag_name": "v0.1.0", "assets": [{"name": "PoEStashSorter.exe", "size": 5000}]}],
+                                  "PoEStashSorter.exe", 5000) == "0.1.0", "stash sorter version by size")
+check((core.ASSETS / ps.icon).is_file(), "stash sorter icon file")
+
 # GitHub: answers are remembered with their ETag; "nothing changed" (304) and the hourly limit fall back to
 # the saved answer; the limit with nothing saved raises GitHubLimited; each repo is asked once per check
 import http.server

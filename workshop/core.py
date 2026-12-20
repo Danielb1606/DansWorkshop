@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-__version__ = "1.6.2"
+__version__ = "1.7.0"
 APP_NAME = "Dan's Workshop"
 EXE_NAME = "Dan's Workshop.exe"
 HUB_REPO = "Danielb1606/DansWorkshop"
@@ -232,6 +232,12 @@ BUILTIN = [
         id="poe-logout", name="PoE Logout", folder="PoE Logout", exe="PoELogout.exe", kind="github-exe",
         repo="Danielb1606/DansWorkshop", asset="PoELogout.exe", icon="app_poe-logout.png",
         colour="#3a2224", blurb="Instant logout and a panic-proof pause key (PoE 1 and 2)."),
+    AppDef(
+        # its own repo; releases tagged v<version> with asset PoEStashSorter.exe
+        id="poe-stash-sorter", name="PoE Stash Sorter", folder="PoE Stash Sorter", exe="PoEStashSorter.exe",
+        kind="github-exe", repo="Danielb1606/PoEStashSorter", asset="PoEStashSorter.exe",
+        icon="app_poe-stash-sorter.png", colour="#3a3022",
+        blurb="Tidies a stash tab in place, grouped by item type (PoE 2)."),
 ]
 
 
