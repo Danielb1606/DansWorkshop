@@ -300,4 +300,27 @@ except core.GitHubLimited as e:
 check(core.hub_latest(d1).version == "1.6.2", "hub release found among app releases")
 srv.shutdown()
 
+# an app whose release wasn't in the list yet: looked up again, and its update offered (1.7.1)
+import tempfile as _tf
+with _tf.TemporaryDirectory() as _d:
+    class FakeApp:
+        id, name, kind, asset, installed = "fake", "Fake", "github-exe", "Fake.exe", True
+        exe_path = Path(_d) / "Fake.exe"
+    FakeApp.exe_path.write_bytes(b"x" * 31)
+
+    def _rel(v, size):
+        return {"tag_name": "v" + v, "assets": [{"name": "Fake.exe", "size": size}]}
+    fs = {"apps": {}}
+    info4 = core.UpdateInfo("0.4.0", "", "u", 40)
+    check(core.installed_version(FakeApp, fs, [_rel("0.3.0", 30)]) == "", "no release matches yet")
+    check(core.update_ready(FakeApp, fs, info4), "unknown version -> the newest release is offered")
+    rels = [_rel("0.4.0", 40), _rel("0.3.1", 31), _rel("0.3.0", 30)]
+    check(core.installed_version(FakeApp, fs, rels) == "0.3.1", "looked up again once the release is listed")
+    check(core.installed_version(FakeApp, fs, None) == "0.3.1", "then remembered")
+    check(core.update_ready(FakeApp, fs, info4), "0.3.1 -> 0.4.0 offered")
+    FakeApp.exe_path.write_bytes(b"x" * 40)
+    check(core.installed_version(FakeApp, fs, rels) == "0.4.0", "updated copy recognised")
+    check(not core.update_ready(FakeApp, fs, info4), "nothing offered when up to date")
+    check(not core.update_ready(FakeApp, fs, None), "nothing offered before a check")
+
 print(f"all {ok} checks passed")

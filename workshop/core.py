@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-__version__ = "1.7.0"
+__version__ = "1.7.1"
 APP_NAME = "Dan's Workshop"
 EXE_NAME = "Dan's Workshop.exe"
 HUB_REPO = "Danielb1606/DansWorkshop"
@@ -464,7 +464,8 @@ def installed_version(app: AppDef, state: dict, releases: Optional[List[dict]] =
     if app.kind == "github-exe":
         exe = app.exe_path
         key = f"{exe.stat().st_size}:{int(exe.stat().st_mtime)}"
-        if st.get("ver_key") != key:
+        # an exe no release matched yet is looked up again: its release may be newer than the list we had
+        if st.get("ver_key") != key or not st.get("version"):
             if releases is None:
                 return st.get("version", "")           # don't know yet; caller fetches
             v = match_release_by_size(releases, app.asset, exe.stat().st_size)
@@ -480,6 +481,15 @@ class UpdateInfo:
     url: str = ""
     size: int = 0
     sha256: str = ""
+
+
+def update_ready(app: AppDef, state: dict, info: Optional[UpdateInfo]) -> bool:
+    """Should the Workshop offer this update? The Library, the check message and the Updates page all ask this,
+    so they always agree. A copy whose version can't be told is offered the newest release."""
+    if not info or not app.installed or app.kind in ("custom", "external", "script"):
+        return False
+    have = app_state(state, app.id).get("version", "")
+    return not have or newer(info.version, have)
 
 
 def latest_for(app: AppDef, releases: Optional[List[dict]] = None) -> Optional[UpdateInfo]:

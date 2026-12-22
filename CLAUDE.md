@@ -104,6 +104,8 @@ Bump `__version__` in workshop/core.py and push to main. The workflow tests, bui
 Run `python tests/test_core.py` first.
 
 ## History
+- 1.7.1 - Library and Updates page always agree (`core.update_ready`); an exe that matched no release is looked up
+  again instead of being remembered as unknown (the main screen said "up to date" while Updates offered 0.4.0).
 - 1.7.0 - PoE Stash Sorter tile.
 - 1.6.2 - fewer GitHub calls, remembered answers, honest message when GitHub's hourly limit is reached.
 - 1.6.1 - fixes the admin prompt from a taskbar pin that opened the exe; pins of the window now use the no-prompt task.

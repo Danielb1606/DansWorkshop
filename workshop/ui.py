@@ -844,9 +844,10 @@ class Hub:
             top = tk.Frame(r, bg=CARD)
             top.pack(fill="x", padx=14, pady=(12, 0))
             tk.Label(top, text=name, bg=CARD, fg=TEXT, font=H2).pack(side="left")
-            ready = bool(info and have and core.newer(info.version, have)) or bool(info and not have and app and app.installed)
             if key == "hub":
                 ready = bool(info and core.newer(info.version, core.__version__))
+            else:
+                ready = core.update_ready(app, self.state, info)
             if self.checker.errors.get(key):
                 state, col = "Couldn't check (offline?)", RED
             elif not self.checker.last_checked:
@@ -995,12 +996,7 @@ class Hub:
 
     def update_for(self, app) -> Optional[core.UpdateInfo]:
         info = self.checker.results.get(app.id)
-        if not info or not app.installed or app.kind in ("custom", "external", "script"):
-            return None
-        have = core.app_state(self.state, app.id).get("version", "")
-        if not have or core.newer(info.version, have):
-            return info if have else None
-        return None
+        return info if core.update_ready(app, self.state, info) else None
 
     def updates_ready(self):
         return [a for a in core.all_apps(self.state) if self.update_for(a)]
