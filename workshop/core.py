@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-__version__ = "1.7.1"
+__version__ = "1.8.0"
 APP_NAME = "Dan's Workshop"
 EXE_NAME = "Dan's Workshop.exe"
 HUB_REPO = "Danielb1606/DansWorkshop"
@@ -165,12 +165,20 @@ class AppDef:
     initials: str = ""
     icon: str = ""                      # assets/<icon>: shown on the tile instead of a screenshot
     actions: List[Tuple[str, str]] = field(default_factory=list)   # extra (label, file) on the card menu
+    old_names: List[Tuple[str, str]] = field(default_factory=list)  # renamed app: earlier (folder, exe) to move
+    old_assets: List[str] = field(default_factory=list)              # earlier release asset names (version lookup)
 
     @property
     def dir(self) -> Path:
         if self.external:
             return self.exe_path.parent
-        return APPS_DIR / self.folder
+        new = APPS_DIR / self.folder
+        has_exe = lambda d: (d / self.exe).is_file() or any((d / e).is_file() for _f, e in self.old_names)
+        if not new.exists() or not has_exe(new):  # renamed app whose move hasn't happened yet: use the old folder
+            for old_folder, _exe in self.old_names:
+                if (APPS_DIR / old_folder).is_dir() and (not new.exists() or has_exe(APPS_DIR / old_folder)):
+                    return APPS_DIR / old_folder
+        return new
 
     @property
     def exe_path(self) -> Path:
@@ -180,7 +188,12 @@ class AppDef:
                 if p.is_file():
                     return p
             return expand(self.external[0])
-        return self.dir / self.exe
+        p = self.dir / self.exe
+        if not p.is_file():
+            for _folder, old_exe in self.old_names:
+                if (self.dir / old_exe).is_file():
+                    return self.dir / old_exe
+        return p
 
     @property
     def installed(self) -> bool:
@@ -203,12 +216,14 @@ BUILTIN = [
         portable_profile=True, colour="#24463a",
         blurb="Ranges, drills and the table reader."),
     AppDef(
-        id="daniels-assignment", name="Daniels Assignment", folder="Daniels Assignment",
-        exe="DanielsAssignment.exe", kind="github-exe", repo="Danielb1606/DanielsAssignment",
-        asset="DanielsAssignment.exe", icon="app_daniels-assignment.png",
+        # renamed from Daniels Assignment (2.0.0): same id, so its state, picture and history carry over
+        id="daniels-assignment", name="Daniels Macro Recorder", folder="Daniels Macro Recorder",
+        exe="DanielsMacroRecorder.exe", kind="github-exe", repo="Danielb1606/DanielsMacroRecorder",
+        asset="DanielsMacroRecorder.exe", icon="app_daniels-assignment.png",
+        old_names=[("Daniels Assignment", "DanielsAssignment.exe")], old_assets=["DanielsAssignment.exe"],
         import_from=r"%USERPROFILE%\Desktop\GamingProgram",
         import_skip=["*.old.exe", "*.new.exe", "*.failed.exe", "*-report-*.zip"],
-        colour="#26364a", blurb="Flask automation for the PoE-style UI."),
+        colour="#26364a", blurb="Macros, recording and flask automation."),
     AppDef(
         id="deadlock-config", name="Deadlock Auto Config", folder="Deadlock Auto Config",
         exe="Apply Deadlock Settings.bat", kind="script", play_label="Apply settings", initials="DL",
@@ -380,7 +395,25 @@ def _gh_cache_path() -> Path:
     return DATA_DIR / "github_cache.json"
 
 
+# repos renamed on GitHub (new -> old): if the new name isn't there yet (rename not done), use the old one.
+# After the rename GitHub answers on both names, so this is only a safety net.
+RENAMED_REPOS = {"Danielb1606/DanielsMacroRecorder": "Danielb1606/DanielsAssignment"}
+
+
 def github_get(url: str):
+    import urllib.error
+    try:
+        return _github_get(url)
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        for new, old in RENAMED_REPOS.items():
+            if f"/repos/{new}/" in url:
+                return _github_get(url.replace(f"/repos/{new}/", f"/repos/{old}/"))
+        raise
+
+
+def _github_get(url: str):
     """GitHub API GET that remembers each answer with its ETag. Asking again with the ETag costs nothing
     from the hourly limit when nothing changed (GitHub answers 304). Returns (data, from_cache_time or 0):
     when GitHub is unreachable or the limit is used up, the last answer is returned instead (if any)."""
@@ -438,11 +471,12 @@ def tag_version(tag) -> str:
     return re.sub(r"^\D*", "", str(tag or ""))
 
 
-def match_release_by_size(releases: List[dict], asset: str, size: int) -> str:
-    """Work out which release an exe came from by its exact size."""
+def match_release_by_size(releases: List[dict], asset, size: int) -> str:
+    """Work out which release an exe came from by its exact size (asset = a name or a list of names)."""
+    names = {asset} if isinstance(asset, str) else set(asset)
     for rel in releases:
         for a in rel.get("assets", []):
-            if a.get("name") == asset and int(a.get("size") or -1) == size:
+            if a.get("name") in names and int(a.get("size") or -1) == size:
                 return tag_version(rel.get("tag_name", ""))
     return ""
 
@@ -468,7 +502,7 @@ def installed_version(app: AppDef, state: dict, releases: Optional[List[dict]] =
         if st.get("ver_key") != key or not st.get("version"):
             if releases is None:
                 return st.get("version", "")           # don't know yet; caller fetches
-            v = match_release_by_size(releases, app.asset, exe.stat().st_size)
+            v = match_release_by_size(releases, [app.asset, *getattr(app, "old_assets", [])], exe.stat().st_size)
             st["version"], st["ver_key"] = v, key
         return st.get("version", "")
     return st.get("version", "")
@@ -537,6 +571,54 @@ def download(url: str, dest: Path, size: int = 0, sha256: str = "",
     if (size and got != size) or (sha256 and h.hexdigest() != sha256.lower()) or got < 1000:
         dest.unlink(missing_ok=True)
         raise RuntimeError("the download was damaged or incomplete - try again")
+
+
+def migrate_renamed_apps(log=lambda m: None) -> List[str]:
+    """An app that was renamed: move apps\\<old folder> to its new folder and rename its exe, keeping everything
+    inside (settings, data). Skipped while the old copy is running - tried again next time."""
+    done = []
+    for app in BUILTIN:
+        for old_folder, old_exe in app.old_names:
+            old_dir = APPS_DIR / old_folder
+            new_dir = APPS_DIR / app.folder
+            try:
+                if old_dir.is_dir() and old_dir != new_dir:
+                    folder = str(old_dir.resolve()).lower()
+                    if IS_WIN and any(p.startswith(folder) for p in running_pids()):
+                        log(f"{app.name}: close it so the Workshop can finish its rename.")
+                        continue
+                    if not new_dir.exists():
+                        _retry(lambda: os.replace(old_dir, new_dir))
+                        done.append(f"moved {old_folder} -> {app.folder}")
+                    else:
+                        # both folders exist: bring over everything the new one doesn't have yet (the exe,
+                        # its data folder...). Anything in both stays in the old folder, and we say so.
+                        kept = []
+                        for item in list(old_dir.iterdir()):
+                            dest = new_dir / (app.exe if item.name == old_exe and item.is_file() else item.name)
+                            if dest.exists() or (item.name == old_exe and (new_dir / old_exe).exists()):
+                                kept.append(item.name)
+                                continue
+                            _retry(lambda i=item, d=dest: os.replace(i, d))
+                            done.append(f"moved {old_folder}\\{item.name} -> {app.folder}")
+                        if kept:
+                            log(f"{app.name}: some files are in both “{old_folder}” and “{app.folder}” - kept the "
+                                f"new ones; the old ones are still in apps\\{old_folder} ({', '.join(kept[:4])}).")
+                        else:
+                            try:
+                                old_dir.rmdir()                 # only if it's empty now
+                            except OSError:
+                                pass
+                old = new_dir / old_exe
+                if old.is_file() and old.name != app.exe and new_dir.is_dir():
+                    if IS_WIN and any(p.startswith(str(new_dir.resolve()).lower()) for p in running_pids()):
+                        continue
+                    if not (new_dir / app.exe).exists():
+                        _retry(lambda: os.replace(old, new_dir / app.exe))
+                        done.append(f"renamed {old_exe} -> {app.exe}")
+            except OSError as e:
+                log(f"{app.name}: couldn't finish its rename yet ({e}).")
+    return done
 
 
 def app_busy(app: AppDef) -> bool:
@@ -626,16 +708,25 @@ def import_candidates(state: Optional[dict] = None) -> List[Tuple[AppDef, Path]]
     out = []
     for app in all_apps(state):
         src = expand(app.import_from)
-        if app.import_from and not app.installed and (src / app.exe).is_file():
+        if app.import_from and not app.installed and has_exe(app, src):
             out.append((app, src))
     return out
+
+
+def has_exe(app: AppDef, folder: Path) -> bool:
+    """The app's exe is in that folder (under its current name or a name from before a rename)."""
+    return any((folder / n).is_file() for n in [app.exe, *(e for _f, e in app.old_names)])
 
 
 def import_app(app: AppDef, src: Path, progress=lambda f, name: None) -> str:
     """Copy an existing app (and its saved data) into the Workshop. The original
     is left untouched as a backup. Returns a short note for the user."""
     note = ""
-    copy_tree(src, app.dir, app.import_skip, progress)
+    dest = APPS_DIR / app.folder
+    copy_tree(src, dest, app.import_skip, progress)
+    for _f, old_exe in app.old_names:                 # copied under its old name: give it the new one
+        if (dest / old_exe).is_file() and not (dest / app.exe).exists():
+            os.replace(dest / old_exe, dest / app.exe)
     if app.portable_profile and app.appdata_profile:
         prof = expand(app.appdata_profile)
         if prof.is_dir() and not app.profile_dir.exists():

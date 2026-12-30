@@ -1046,7 +1046,7 @@ class Hub:
             self.update_app(app, fresh=True)             # download it from its GitHub releases
             return
         if not app.installed:
-            if core.expand(app.import_from).joinpath(app.exe).is_file():
+            if core.has_exe(app, core.expand(app.import_from)):
                 self.import_all()
             else:
                 self.add_from_folder(app)
@@ -1542,6 +1542,19 @@ class Hub:
             pass
 
     def first_steps(self):
+        def rename_work():                         # off the window's thread: a locked file can wait up to 10 s
+            try:
+                moved = core.migrate_renamed_apps(lambda m: self.root.after(0, lambda: self.say(m, "accent", "rename")))
+            except Exception:
+                return
+            if moved:
+                def done():
+                    self.say("Daniels Assignment is now Daniels Macro Recorder - your setup came with it.",
+                             "good", "rename")
+                    if hasattr(self, "fill_grid"):
+                        self.fill_grid(force=True)
+                self.root.after(0, done)
+        threading.Thread(target=rename_work, daemon=True).start()
         self._register_vaults()
         if self.settings.get("check_on_open", True):
             self.check_updates(quiet=True)

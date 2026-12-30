@@ -63,7 +63,7 @@ check(not (pt.dir / "overlay misses").exists(), "screenshots left behind")
 check((pt.dir / ".tmp" / "window_state.config.json").exists(), "window state copied")
 check((pt.profile_dir / "EBWebView" / "Default" / "Local Storage" / "leveldb.log").read_text() == "profiles", "profiles copied into the app folder")
 check((pt_src / "Poker Trainer Dev.exe").exists() and (prof / "leveldb.log").exists(), "originals untouched")
-check(not (da.dir / "DanielsAssignment.old.exe").exists() and not list(da.dir.glob("*report*")), "leftovers skipped")
+check(not (da.dir / "DanielsMacroRecorder.old.exe").exists() and not list(da.dir.glob("*report*")), "leftovers skipped")
 check((da.dir / "daniels_assignment_data" / "config.json").exists(), "DA data copied")
 check(core.import_candidates(st) == [], "nothing left to import")
 
@@ -322,5 +322,43 @@ with _tf.TemporaryDirectory() as _d:
     check(core.installed_version(FakeApp, fs, rels) == "0.4.0", "updated copy recognised")
     check(not core.update_ready(FakeApp, fs, info4), "nothing offered when up to date")
     check(not core.update_ready(FakeApp, fs, None), "nothing offered before a check")
+
+# ---- renamed app: Daniels Assignment -> Daniels Macro Recorder (folder + exe moved, data kept) ----
+da3 = next(a for a in core.BUILTIN if a.id == "daniels-assignment")
+oldd = core.APPS_DIR / "Daniels Assignment"
+newd = core.APPS_DIR / "Daniels Macro Recorder"
+import shutil as _sh
+_sh.rmtree(newd, ignore_errors=True); _sh.rmtree(oldd, ignore_errors=True)
+(oldd / "daniels_assignment_data" / "profiles" / "p1").mkdir(parents=True)
+(oldd / "daniels_assignment_data" / "config.json").write_text("{}")
+(oldd / "DanielsAssignment.exe").write_bytes(b"x" * 333)
+check(da3.installed and da3.exe_path.name == "DanielsAssignment.exe", "before the move: the tile still finds the old copy")
+moved = core.migrate_renamed_apps()
+check(not oldd.exists() and (newd / "DanielsMacroRecorder.exe").is_file()
+      and (newd / "daniels_assignment_data" / "config.json").is_file() and len(moved) == 2,
+      "rename: folder moved, exe renamed, data kept")
+check(da3.installed and da3.exe_path == newd / "DanielsMacroRecorder.exe", "after the move: the tile uses the new exe")
+check(core.migrate_renamed_apps() == [], "rename runs once")
+rel = [{"tag_name": "v1.11.0", "assets": [{"name": "DanielsAssignment.exe", "size": 333}]}]
+check(core.match_release_by_size(rel, [da3.asset, *da3.old_assets], 333) == "1.11.0",
+      "versions of copies from before the rename are still recognised")
+_sh.rmtree(newd, ignore_errors=True)
+# both folders: an empty/new folder without the exe, the real install still in the old one
+oldd.mkdir(parents=True, exist_ok=True)
+(oldd / "DanielsAssignment.exe").write_bytes(b"x" * 333)
+(oldd / "daniels_assignment_data").mkdir(exist_ok=True)
+(oldd / "daniels_assignment_data" / "config.json").write_text("{}")
+newd.mkdir(parents=True, exist_ok=True)
+check(da3.dir == oldd, "both folders, new one has no exe: the tile still uses the old install")
+core.migrate_renamed_apps()
+check((newd / "DanielsMacroRecorder.exe").is_file() and (newd / "daniels_assignment_data" / "config.json").is_file()
+      and not oldd.exists(), "both folders: exe + data brought into the new folder, empty old folder removed")
+oldd.mkdir(parents=True, exist_ok=True)
+(oldd / "daniels_assignment_data").mkdir(exist_ok=True)
+said = []
+core.migrate_renamed_apps(said.append)
+check(oldd.is_dir() and said and "kept the new ones" in said[0], "both have data: nothing overwritten, and it says so")
+_sh.rmtree(newd, ignore_errors=True)
+_sh.rmtree(oldd, ignore_errors=True)
 
 print(f"all {ok} checks passed")

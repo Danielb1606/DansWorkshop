@@ -23,9 +23,15 @@ opens, shows and updates them. Owner: GitHub `Danielb1606`. Repo: `Danielb1606/D
   `WEBVIEW2_USER_DATA_FOLDER=apps\Poker Trainer\profile` so they live in the app folder (portable).
   Imported from `Desktop\Poker Trainer`, skipping `overlay misses` (Dan chose to leave screenshots behind);
   the old AppData profile `%APPDATA%\Poker Trainer Dev.exe` is copied into `profile\`.
-- **Daniels Assignment** (`daniels-assignment`): one-file PyInstaller exe from `Danielb1606/DanielsAssignment`
-  releases; self-updates. Installed version is found by matching the exe size to release asset sizes.
-  Imported from `Desktop\GamingProgram`.
+- **Daniels Macro Recorder** (`daniels-assignment` - id kept from its old name so state/picture/history carry over):
+  one-file PyInstaller exe `DanielsMacroRecorder.exe` from `Danielb1606/DanielsMacroRecorder` releases; self-updates.
+  Renamed in 2.0.0 from Daniels Assignment (`apps\Daniels Assignment\DanielsAssignment.exe`, repo DanielsAssignment):
+  `old_names` / `old_assets` on the AppDef; `migrate_renamed_apps()` (first_steps) moves the folder and renames the
+  exe when the app isn't running (in a background thread); until then AppDef.dir / exe_path fall back to the old
+  folder / exe. If both folders exist, missing items (exe, data) are moved in; anything in both stays and is reported. Releases from
+  2.0.0 carry both DanielsMacroRecorder.exe and DanielsAssignment.exe (old self-updaters look for the old name).
+  Installed version is found by matching the exe size to release asset sizes (new or old asset name).
+  Imported from `Desktop\GamingProgram` (old exe name renamed on import).
 - **Deadlock Auto Config** (`deadlock-config`, kind `script`): Dan's PowerShell tool (from an Oct 2026 chat) that
   re-applies his Deadlock settings and mods after patches: patch-safe merges into gameinfo.gi and video.txt
   (video.txt lives in Steam\userdata\<id>\1422450\local\cfg), mods/ copied to game\citadel\Addons as pakNN_dir.vpk.
@@ -104,6 +110,7 @@ Bump `__version__` in workshop/core.py and push to main. The workflow tests, bui
 Run `python tests/test_core.py` first.
 
 ## History
+- 1.8.0 - Daniels Assignment is now Daniels Macro Recorder: folder + exe renamed on start (data kept), new repo.
 - 1.7.1 - Library and Updates page always agree (`core.update_ready`); an exe that matched no release is looked up
   again instead of being remembered as unknown (the main screen said "up to date" while Updates offered 0.4.0).
 - 1.7.0 - PoE Stash Sorter tile.
